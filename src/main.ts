@@ -1,0 +1,544 @@
+import '@fontsource/im-fell-english/400.css';
+import '@fontsource/im-fell-english/400-italic.css';
+import '@fontsource/cormorant-garamond/500.css';
+import '@fontsource/cormorant-garamond/600-italic.css';
+import './style.css';
+import gsap from 'gsap';
+import { Sound } from './audio';
+import { VerseCard } from './card';
+import { SpreadLife } from './life';
+import { NARRATION } from './narration';
+import { WORD_TIMES } from './narration-words';
+import { story } from './story';
+import { World } from './world';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const root = $('app');
+const live = $('verse-live');
+const below = $('below');
+const cards = $('cards');
+const loader = $('loader');
+const strip = $('strip-fill');
+
+// ---------------------------------------------------------------- environment
+
+const sound = new Sound();
+const mqReduced = matchMedia('(prefers-reduced-motion: reduce)');
+const mqPhone = matchMedia('(max-width: 720px) and (orientation: portrait)');
+let reducedFlag = mqReduced.matches;
+mqReduced.addEventListener('change', () => { reducedFlag = mqReduced.matches; });
+const reduced = () => reducedFlag;
+const single = () => mqPhone.matches;
+
+const world = new World($('world') as unknown as HTMLCanvasElement);
+function layout() {
+  root.classList.toggle('single', single());
+  // phones: lean in so the pop-ups fill the width (the outer page margins crop a little)
+  world.fit = single() ? 0.8 : 1;
+  world.request();
+}
+layout();
+addEventListener('resize', () => { layout(); active?.card.mount(cards, below); });
+
+// ---------------------------------------------------------------- motion
+
+const last = story.length - 1;
+const TURN = 2.1; // one page: slow enough to watch the pop-ups lie down and rise
+const COVER = 2.5;
+const easeInOut = (t: number) => 0.5 - 0.5 * Math.cos(Math.PI * t); // gentle at both ends, like a hand turning paper
+
+function tweenWorld(vars: { pos?: number; closed?: number; roll?: number }, duration: number): Promise<void> {
+  if (reduced()) duration = 0;
+  return new Promise((res) => {
+    gsap.to(world, {
+      ...vars, duration, ease: easeInOut,
+      onUpdate: () => world.display(),
+      onComplete: () => { world.display(); res(); },
+    });
+  });
+}
+
+// ---------------------------------------------------------------- state
+
+/** index of each spread's first step in the whole poem (narration timings are poem-wide) */
+const stepOffsets: number[] = [];
+story.reduce((n, sp) => { stepOffsets.push(n); return n + sp.steps.length; }, 0);
+
+/** lean the camera in on what this step is about (or back out to the whole spread) */
+function focusStep() {
+  if (state.kind !== 'spread' || !active) { gsap.to(world.focus, { k: 0, duration: 0.6, ease: 'power2.inOut' }); return; }
+  const id = story[state.i].steps[state.step].focus;
+  const at = id ? active.life.focusPoint(id) : null;
+  gsap.killTweensOf(world.focus);
+  if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.1, ease: 'power2.inOut' }); return; }
+  gsap.to(world.focus, { x: at.x, y: Math.min(at.y, 1.9), z: at.z, k: 1, duration: reduced() ? 0 : 1.2, ease: 'power2.inOut' });
+}
+function unfocus(): Promise<void> {
+  gsap.killTweensOf(world.focus);
+  return new Promise((r) => gsap.to(world.focus, { k: 0, duration: reduced() || world.focus.k === 0 ? 0 : 0.55, ease: 'power2.inOut', onComplete: () => r() }));
+}
+
+type State = { kind: 'cover' } | { kind: 'spread'; i: number; step: number } | { kind: 'end' };
+let state: State = { kind: 'cover' };
+interface Active { i: number; life: SpreadLife; card: VerseCard }
+let active: Active | null = null;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const stars = Array.from(document.querySelectorAll<HTMLElement>('#stars button'));
+function hud() {
+  const i = state.kind === 'spread' ? state.i : state.kind === 'end' ? story.length : -1;
+  stars.forEach((s, k) => { s.classList.toggle('on', k === i); s.classList.toggle('done', k < i); s.setAttribute('aria-current', k === i ? 'page' : 'false'); });
+  root.dataset.state = state.kind;
+}
+function announce() {
+  if (state.kind === 'cover') live.textContent = '’Twas the Night Before Christmas, by Clement Clarke Moore, 1823. A pop-up storybook. Press the right arrow, space, or tap to open.';
+  else if (state.kind === 'end') live.textContent = 'The End. Press Read again to return to the cover.';
+  else if (active) {
+    const sp = story[state.i];
+    live.textContent = (state.step === 0 ? `Page ${state.i + 1} of ${story.length}: ${sp.title}. ${sp.alt} ` : '') + active.card.verse(state.step);
+  }
+}
+
+async function activate(i: number, prime = true): Promise<Active> {
+  const set = await world.prepare(i);
+  const life = new SpreadLife(world, set, sound, reduced);
+  const card = new VerseCard(story[i], reduced, single, WORD_TIMES.slice(stepOffsets[i], stepOffsets[i] + story[i].steps.length));
+  card.mount(cards, below);
+  if (prime) life.prime();
+  return { i, life, card };
+}
+function retire(a: Active | null) {
+  if (!a) return;
+  a.life.dispose();
+  a.card.remove();
+}
+function arrive(a: Active, step: number, entrances = true) {
+  active = a;
+  a.card.show();
+  a.card.setStep(step, true);
+  a.life.land(step, entrances);
+  announce();
+  focusStep();
+}
+
+async function openOnto(i: number, step: number, edge: 'front' | 'back') {
+  const a = await activate(i);
+  world.edge = edge;
+  world.pos = i;
+  world.closed = 1;
+  world.display();
+  state = { kind: 'spread', i, step };
+  hud();
+  sound.rustle();
+  root.classList.remove('is-closed');
+  await tweenWorld({ closed: 0 }, COVER);
+  arrive(a, step);
+}
+
+async function openFirst() {
+  void world.prepare(1);
+  await openOnto(0, 0, 'front');
+}
+
+/** turn the page: the paper carries the old pop-ups down and raises the new ones */
+async function changeSpread(dir: 1 | -1) {
+  if (state.kind !== 'spread' || !active) return;
+  const A = active, to = state.i + dir;
+  const B = await activate(to);
+  clearCues();
+  await unfocus();
+  A.life.leave();
+  void A.card.hide();
+  state = { kind: 'spread', i: to, step: dir === 1 ? 0 : story[to].steps.length - 1 };
+  hud();
+  sound.rustle();
+  await tweenWorld({ pos: to }, TURN);
+  retire(A);
+  world.prepare(to + 1).catch(() => {});
+  arrive(B, state.step);
+}
+
+async function shut(edge: 'front' | 'back') {
+  if (!active) return;
+  const A = active;
+  await unfocus();
+  A.life.leave();
+  void A.card.hide();
+  world.edge = edge;
+  sound.rustle();
+  root.classList.add('is-closed');
+  await tweenWorld({ closed: 1 }, COVER);
+  retire(A);
+  active = null;
+}
+
+async function closeBook() {
+  await shut('back');
+  state = { kind: 'end' };
+  hud();
+  announce();
+  ($('again') as HTMLButtonElement).focus({ preventScroll: true });
+}
+
+async function toCover() {
+  if (state.kind === 'spread') await shut('front');
+  else if (state.kind === 'end') {
+    // turn the closed book over, back cover to front
+    sound.rustle();
+    await tweenWorld({ roll: 1 }, 1.6);
+    world.roll = 0;
+  } else return;
+  world.edge = 'front';
+  world.pos = 0;
+  world.closed = 1;
+  world.display();
+  state = { kind: 'cover' };
+  hud();
+  announce();
+}
+
+// ---------------------------------------------------------------- moments held until their word is read
+
+let cueCalls: gsap.core.Tween[] = [];
+function clearCues() { cueCalls.forEach((c) => c.kill()); cueCalls = []; }
+const letters = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
+/** fire a step's moments; any 'name@word' waits for that word (from the narration, or a reading pace) */
+function scheduleMoments(a: Active, i: number, step: number) {
+  clearCues();
+  const st = story[i].steps[step];
+  const words = st.lines.flatMap((ln, li) => ln.split(' ').map((w, wi) => ({ w, li, wi })));
+  for (const name of st.actions ?? []) {
+    const cue = name.split('@')[1];
+    let delay = 0;
+    if (cue && !reduced()) {
+      const k = words.findIndex((x) => letters(x.w) === letters(cue));
+      if (k >= 0) {
+        const t = WORD_TIMES[stepOffsets[i] + step]?.[words[k].li]?.[words[k].wi];
+        if (narrating && !audio.paused && t) delay = Math.max(0, t[0] - audio.currentTime);
+        else delay = 0.5 + k * 0.32;
+      }
+    }
+    if (delay < 0.05) a.life.fire(name, false);
+    else cueCalls.push(gsap.delayedCall(delay, () => { if (active === a) a.life.fire(name, false); }));
+  }
+}
+
+async function doNext() {
+  if (state.kind === 'cover') return openFirst();
+  if (state.kind === 'end' || !active) return;
+  if (state.step < story[state.i].steps.length - 1) {
+    state.step++;
+    active.card.setStep(state.step);
+    scheduleMoments(active, state.i, state.step);
+    announce();
+    focusStep();
+    await sleep(reduced() ? 80 : 320);
+  } else if (state.i < last) await changeSpread(1);
+  else await closeBook();
+}
+
+async function doPrev() {
+  if (state.kind === 'cover') return;
+  if (state.kind === 'end') return openOnto(last, story[last].steps.length - 1, 'back');
+  if (!active) return;
+  if (state.step > 0) {
+    clearCues();
+    active.life.reset(state.step);
+    state.step--;
+    active.card.setStep(state.step);
+    announce();
+    focusStep();
+    await sleep(reduced() ? 80 : 280);
+  } else if (state.i > 0) await changeSpread(-1);
+  else await toCover();
+}
+
+// ---------------------------------------------------------------- input queue
+
+const queue: Array<() => Promise<void>> = [];
+let busy = false;
+function enqueue(fn: () => Promise<void>) {
+  if (root.classList.contains('is-loading') || queue.length >= 3) return;
+  queue.push(fn);
+  void pump();
+}
+async function pump() {
+  if (busy) return;
+  busy = true;
+  while (queue.length) {
+    const fn = queue.shift()!;
+    try { await fn(); } catch (e) { console.error(e); }
+    syncNarration();
+  }
+  busy = false;
+}
+const next = () => enqueue(doNext);
+const prev = () => enqueue(doPrev);
+const home = () => enqueue(toCover);
+
+// ---------------------------------------------------------------- narration
+
+const audio = new Audio();
+audio.preload = 'none';
+let narrating = false;
+const globalStep = () => (state.kind === 'spread' ? stepOffsets[state.i] + state.step : -1);
+const stepTime = (g: number) => NARRATION.steps[g] ?? NARRATION.end;
+
+function setNarrating(on: boolean) {
+  narrating = on;
+  const b = $('btn-narrate');
+  b.setAttribute('aria-pressed', String(on));
+  (b.querySelector('span') as HTMLElement).textContent = on ? 'Pause reading' : 'Read to me';
+  if (!on) { audio.pause(); return; }
+  if (!audio.src) audio.src = NARRATION.src;
+  if (state.kind === 'end') { home(); return; }
+  if (state.kind === 'cover') { next(); return; }
+  syncNarration();
+}
+function syncNarration() {
+  if (!narrating) return;
+  if (state.kind !== 'spread') { if (state.kind === 'end') setNarrating(false); return; }
+  const g = globalStep(), t0 = stepTime(g), t1 = stepTime(g + 1), t = audio.currentTime;
+  if (t < t0 - 0.4 || t > t1) audio.currentTime = t0;
+  void audio.play().catch(() => setNarrating(false));
+}
+audio.addEventListener('timeupdate', () => {
+  if (!narrating || busy || queue.length || state.kind !== 'spread') return;
+  if (audio.currentTime < stepTime(globalStep() + 1)) return;
+  if (state.step === story[state.i].steps.length - 1) audio.pause();
+  next();
+});
+// the closing words are written on the book itself: the card steps aside (and comes back if you go back)
+addEventListener('book:finale', (e) => {
+  if (!active) return;
+  if ((e as CustomEvent).detail) gsap.to(active.card.el, { autoAlpha: 0, duration: 0.8, delay: 1.4 });
+  else gsap.to(active.card.el, { autoAlpha: 1, duration: 0.4 });
+});
+
+// light each word as it is read
+world.onTick(() => {
+  if (!active) return;
+  active.card.highlight(narrating && !audio.paused ? audio.currentTime : null);
+});
+audio.addEventListener('ended', () => { if (narrating && state.kind === 'spread') next(); });
+
+// ---------------------------------------------------------------- controls
+
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const onButton = (e.target as HTMLElement)?.closest?.('button');
+  switch (e.key) {
+    case 'ArrowRight': case 'PageDown': next(); e.preventDefault(); break;
+    case ' ': case 'Enter': if (onButton) return; next(); e.preventDefault(); break;
+    case 'ArrowLeft': case 'PageUp': prev(); e.preventDefault(); break;
+    case 'Home': home(); e.preventDefault(); break;
+    case 'm': case 'M': toggleSound(); break;
+    case 'r': case 'R': setNarrating(!narrating); break;
+  }
+});
+// ---------------------------------------------------------------- turning pages by hand
+// Drag the paper: one page-width of drag turns one page, and the pop-ups fold with it. Let go past
+// about an eighth of a page and it finishes turning; otherwise it settles back. Drag the table to look around.
+// (Mapping after the salsa book's world.js: pos = start - dx / (width * 0.49), commit past 0.12.)
+
+const canvas = $('world');
+interface Drag { x: number; y: number; dx: number; p0: number; onBook: boolean; moved: boolean; scrubbing: boolean; yaw0: number; pitch0: number }
+let drag: Drag | null = null;
+let suppressClick = false;
+let lookYaw = 0, lookPitch = 0;
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  suppressClick = false;
+  drag = { x: e.clientX, y: e.clientY, dx: 0, p0: world.pos, onBook: world.hitsBook(e.clientX, e.clientY), moved: false, scrubbing: false, yaw0: lookYaw, pitch0: lookPitch };
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic or already-released pointer */ }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+  drag.moved = true;
+  drag.dx = dx;
+  suppressClick = true;
+  canvas.style.cursor = 'grabbing';
+  const width = canvas.clientWidth;
+  if (drag.onBook && state.kind === 'spread' && active && !busy && !queue.length) {
+    if (!drag.scrubbing) {
+      drag.scrubbing = true;
+      clearCues();
+      gsap.killTweensOf(world.focus);
+      world.focus.k = 0;
+      active.life.leave();
+      void active.card.hide();
+      world.prepare(state.i - 1).then(() => world.display(), () => {});
+      world.prepare(state.i + 1).then(() => world.display(), () => {});
+      if (narrating) audio.pause();
+    }
+    const i = state.i;
+    world.pos = Math.max(Math.max(0, i - 1), Math.min(Math.min(last, i + 1), drag.p0 - dx / (width * 0.49)));
+    world.display();
+  } else if (!drag.onBook) {
+    lookYaw = Math.max(-0.6, Math.min(0.6, drag.yaw0 - (dx / width) * 2.2));
+    lookPitch = Math.max(-0.15, Math.min(0.3, drag.pitch0 + (dy / canvas.clientHeight) * 0.8));
+  }
+});
+function endDrag() {
+  const d = drag;
+  drag = null;
+  canvas.style.cursor = '';
+  if (!d || !d.scrubbing || state.kind !== 'spread' || !active) return;
+  const i = state.i, diff = world.pos - d.p0;
+  // the pointer's own travel: pos is clamped at the first/last page, so it can't tell a push past the ends
+  const width = canvas.clientWidth, dx = d.dx;
+  const target = Math.abs(diff) > 0.12 ? i + Math.sign(diff) : i;
+  if (target === i && i === 0 && dx > width * 0.11) return enqueue(async () => { world.pos = 0; await toCover(); });
+  if (i === last && dx < -width * 0.04 && state.step < story[last].steps.length - 1) {
+    // the last page still has verse to read (the sleigh, the closing words): read on instead of closing
+    return enqueue(async () => { await tweenWorld({ pos: last }, 0.5); active?.life.resume(); active?.card.show(); await doNext(); });
+  }
+  if (target === i && i === last && dx < -width * 0.11) return enqueue(async () => { world.pos = last; await closeBook(); });
+  enqueue(() => settle(target));
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+/** finish a hand turn (or let the page fall back) */
+async function settle(target: number) {
+  if (state.kind !== 'spread' || !active) return;
+  const A = active, from = state.i;
+  const remaining = Math.abs(target - world.pos);
+  if (target === from) {
+    await tweenWorld({ pos: from }, 0.35 + remaining * 1.2);
+    A.life.resume();
+    A.card.show();
+    focusStep();
+    return;
+  }
+  const B = await activate(target, false);
+  state = { kind: 'spread', i: target, step: target > from ? 0 : story[target].steps.length - 1 };
+  hud();
+  sound.rustle();
+  await tweenWorld({ pos: target }, 0.35 + remaining * 1.6);
+  retire(A);
+  arrive(B, state.step, false);
+}
+
+// the stars: jump straight to any page (the paper flips through the pages between)
+async function jumpTo(k: number) {
+  if (state.kind === 'spread' && state.i === k) return;
+  clearCues();
+  if (state.kind !== 'spread' || !active) {
+    if (state.kind === 'end') {
+      sound.rustle();
+      await tweenWorld({ roll: 1 }, 1.6);
+      world.roll = 0; world.edge = 'front'; world.closed = 1;
+    }
+    await openOnto(k, 0, 'front');
+    return;
+  }
+  const A = active, from = state.i;
+  for (let j = Math.min(from, k); j <= Math.max(from, k); j++) await world.prepare(j);
+  await unfocus();
+  A.life.leave();
+  void A.card.hide();
+  const B = await activate(k);
+  state = { kind: 'spread', i: k, step: 0 };
+  hud();
+  sound.rustle();
+  await tweenWorld({ pos: k }, Math.min(3.4, 1.0 + 0.6 * Math.abs(k - from)));
+  retire(A);
+  arrive(B, 0);
+}
+stars.forEach((s, k) => s.addEventListener('click', (e) => { e.stopPropagation(); enqueue(() => jumpTo(k)); }));
+
+root.addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('button, a, .hud, .endui')) return;
+  if (suppressClick) { suppressClick = false; return; }
+  enableTilt();
+  next();
+});
+$('btn-next').addEventListener('click', () => next());
+$('btn-prev').addEventListener('click', () => prev());
+$('btn-home').addEventListener('click', () => { setNarrating(false); home(); });
+$('again').addEventListener('click', () => home());
+$('btn-narrate').addEventListener('click', () => setNarrating(!narrating));
+function toggleSound() {
+  const on = !sound.enabled;
+  void sound.setEnabled(on);
+  const b = $('btn-sound');
+  b.setAttribute('aria-pressed', String(on));
+  b.setAttribute('aria-label', on ? 'Sound effects on. Switch off' : 'Sound effects off. Switch on');
+  root.classList.toggle('sound-on', on);
+}
+$('btn-sound').addEventListener('click', toggleSound);
+
+// a little look-around with the pointer / device tilt
+let tx = 0, ty = 0;
+world.onTick((dt) => {
+  if (reduced()) return;
+  world.yaw += (lookYaw + tx * 0.09 - world.yaw) * Math.min(1, dt * 3);
+  world.pitch += (lookPitch - ty * 0.05 - world.pitch) * Math.min(1, dt * 3);
+});
+let idleT = 0;
+addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  tx = (e.clientX / innerWidth - 0.5) * 2;
+  ty = (e.clientY / innerHeight - 0.5) * 2;
+  root.classList.add('pointer-active');
+  clearTimeout(idleT);
+  idleT = window.setTimeout(() => root.classList.remove('pointer-active'), 2400);
+});
+let tiltOn = false;
+function enableTilt() {
+  if (tiltOn || !('ontouchstart' in window)) return;
+  tiltOn = true;
+  const start = () => addEventListener('deviceorientation', (e) => {
+    if (e.gamma == null || e.beta == null) return;
+    tx = Math.max(-1, Math.min(1, e.gamma / 22));
+    ty = Math.max(-1, Math.min(1, (e.beta - 50) / 22));
+  });
+  const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+  if (DOE?.requestPermission) DOE.requestPermission().then((r) => { if (r === 'granted') start(); }).catch(() => {});
+  else start();
+}
+
+// ---------------------------------------------------------------- boot
+
+async function boot() {
+  const fonts = Promise.all([
+    document.fonts.load('24px "IM Fell English"'),
+    document.fonts.load('italic 24px "IM Fell English"'),
+    document.fonts.load('italic 600 24px "Cormorant Garamond"'),
+  ]).catch(() => undefined);
+  strip.style.transform = 'scaleX(.25)';
+  await fonts;
+  world.paintCovers();
+  strip.style.transform = 'scaleX(.5)';
+  await world.prepare(0);
+  strip.style.transform = 'scaleX(1)';
+  world.edge = 'front'; world.pos = 0; world.closed = 1;
+  world.display();
+  hud();
+  announce();
+  root.classList.remove('is-loading');
+  gsap.to(loader, { opacity: 0, duration: 0.7, onComplete: () => loader.remove() });
+  // warm every spread in the background so a drag never shows an empty page
+  await Promise.all(story.map((_, i) => world.prepare(i).catch(() => {})));
+}
+void boot();
+
+// debugging / QA handle (dev builds only)
+async function skipTo(i: number, step: number) {
+  const was = reducedFlag;
+  reducedFlag = true;
+  const done = () => state.kind === 'spread' && (state.i > i || (state.i === i && state.step >= step));
+  while (!done() && state.kind !== 'end') await doNext();
+  reducedFlag = was;
+}
+if (import.meta.env.DEV) {
+  (window as unknown as { __book: unknown }).__book = {
+    next, prev, home, skipTo, gsap, audio, world,
+    setReduced: (v: boolean) => { reducedFlag = v; },
+    get state() { return state; },
+  };
+}

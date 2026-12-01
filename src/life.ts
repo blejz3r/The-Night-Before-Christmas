@@ -1,0 +1,462 @@
+import gsap from 'gsap';
+import * as THREE from 'three';
+import type { Sound } from './audio';
+import type { Piece, SceneSet, World } from './world';
+
+/**
+ * What happens on a spread once its pages have landed: special entrances, the named actions
+ * from story.ts, idle life (sway / bob / breathe) and effects (snow, soot, sparkle trails, fire glow).
+ */
+
+function dot(color: string, soft = true) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, color); grd.addColorStop(soft ? 0.45 : 0.8, color); grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function starTex() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ffe9a6';
+  g.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4, r = i % 2 ? 8 : 30;
+    g.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r);
+  }
+  g.closePath(); g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+let SNOW: THREE.Texture, STAR: THREE.Texture;
+
+interface Particle { s: THREE.Sprite | THREE.Mesh; v: THREE.Vector3; life: number; max: number; spin: number }
+
+export class SpreadLife {
+  private idleStop?: () => void;
+  private fxStop: (() => void)[] = [];
+  private particles: Particle[] = [];
+  private particleStop?: () => void;
+  private group = new THREE.Group();
+
+  constructor(private world: World, readonly set: SceneSet, private sound: Sound, private reduced: () => boolean) {
+    SNOW ??= dot('rgba(255,255,255,1)');
+    STAR ??= starTex();
+    world.scene.add(this.group);
+  }
+
+  p(id: string): Piece {
+    const p = this.set.pieces.get(id);
+    if (!p) throw new Error(`no pop-up "${id}" on spread ${this.set.spread.id}`);
+    return p;
+  }
+
+  /** fade a pop-up; fully faded pop-ups stop rendering (so they cast no shadow either) */
+  private fade(p: Piece, to: number, duration = 0, delay = 0) {
+    for (const m of p.mats) { m.transparent = true; m.depthWrite = to > 0.99; }
+    if (to > 0) p.acts.forEach((a) => { a.visible = true; });
+    const hideIfGone = () => { if (to === 0) p.acts.forEach((a) => { a.visible = false; }); };
+    if (!duration && !delay) { p.mats.forEach((m) => { m.opacity = to; }); hideIfGone(); return; }
+    return gsap.to(p.mats, { opacity: to, duration, delay, ease: 'none', onComplete: hideIfGone });
+  }
+
+  /** hide actors that make their own entrance, before the page opens */
+  prime() {
+    for (const p of this.set.pieces.values()) {
+      const e = p.pop.enter ?? 'popup';
+      if (e === 'flyInRight' || e === 'dropDown' || e === 'pop') this.fade(p, 0);
+    }
+  }
+
+  /** the page has landed */
+  land(step: number, entrances = true) {
+    // after a hand turn the actors were already on the page while it moved: no second entrance
+    const instant = this.reduced() || step > 0 || !entrances;
+    for (const p of this.set.pieces.values()) {
+      const e = p.pop.enter ?? 'popup';
+      if (e === 'popup') continue;
+      if (instant) { this.fade(p, 1); continue; }
+      if (e === 'flyInRight') {
+        this.fade(p, 1, 0.6);
+        p.acts.forEach((a) => {
+          gsap.fromTo(a.position, { x: 2.6 }, { x: 0, duration: 1.7, ease: 'power2.out' });
+          gsap.fromTo(a.position, { y: -0.4 }, { y: 0.45, duration: 0.8, ease: 'sine.out', yoyo: true, repeat: 1 });
+        });
+        this.trail(p, 1.9, 1);
+        this.sound.bells();
+      } else if (e === 'dropDown') {
+        this.fade(p, 1, 0.12);
+        p.acts.forEach((a) => gsap.fromTo(a.position, { y: 2.6 }, { y: 0, duration: 0.75, ease: 'bounce.out' }));
+        gsap.delayedCall(0.4, () => { this.soot(p); this.sound.thump(); });
+      } else if (e === 'pop') {
+        this.fade(p, 1, 0.3);
+        p.acts.forEach((a) => gsap.fromTo(a.scale, { x: 0.6, y: 0.6, z: 0.6 }, { x: 1, y: 1, z: 1, duration: 0.6, ease: 'back.out(2.2)' }));
+      }
+    }
+    if (step > 0) for (let k = 0; k <= step; k++) this.run(k, true);
+    else this.run(0, false);
+    this.startIdles();
+    this.startFx();
+  }
+
+  /** before the paper moves */
+  leave() {
+    if (this.finale) gsap.to(this.finale.material as THREE.MeshBasicMaterial, { opacity: 0, duration: 0.4 });
+    this.idleStop?.();
+    this.fxStop.forEach((f) => f());
+    this.fxStop = [];
+  }
+
+  dispose() {
+    this.leave();
+    this.particleStop?.();
+    this.particles.forEach((q) => this.group.remove(q.s));
+    this.world.scene.remove(this.group);
+  }
+
+  // ---------------- idle life
+
+  private startIdles() {
+    if (this.reduced()) return;
+    const items: { p: Piece; phase: number }[] = [];
+    for (const p of this.set.pieces.values()) if (p.pop.idle) items.push({ p, phase: Math.random() * 6 });
+    const tags = this.set.tags;
+    this.idleStop = this.world.onTick((_, t) => {
+      for (const { p, phase } of items) {
+        for (const n of p.idles) {
+          if (p.pop.idle === 'sway') n.rotation.z = 0.02 * Math.sin((t * 2 * Math.PI) / 4.2 + phase);
+          else if (p.pop.idle === 'bob') n.position.y = 0.06 * Math.sin((t * 2 * Math.PI) / 2.8 + phase);
+          else if (p.pop.idle === 'breathe') n.scale.y = 1 + 0.016 * Math.sin((t * 2 * Math.PI) / 3.6 + phase);
+        }
+      }
+      tags.forEach((g, i) => { if (g.scale.x > 0.5) g.rotation.z = 0.06 * Math.sin(t * 3 + i); });
+    });
+  }
+
+  // ---------------- effects
+
+  private startFx() {
+    const fx = this.set.spread.fx ?? [];
+    if (this.set.light) {
+      const light = this.set.light;
+      const stop = this.world.onTick((_, t) => {
+        light.intensity = 1.6 + 0.5 * Math.sin(t * 13) * Math.sin(t * 7.3) + (this.reduced() ? 0 : 0.25 * Math.sin(t * 29));
+      });
+      this.fxStop.push(() => { stop(); gsap.to(light, { intensity: 0, duration: 0.3 }); });
+    }
+    if (fx.includes('snow') && !this.reduced()) this.snow();
+  }
+
+  private snow() {
+    const flakes: THREE.Sprite[] = [];
+    const mat = new THREE.SpriteMaterial({ map: SNOW, transparent: true, depthWrite: false, opacity: 0.95 });
+    for (let i = 0; i < 70; i++) {
+      const s = new THREE.Sprite(mat);
+      const k = 0.06 + Math.random() * 0.08;
+      s.scale.set(k, k, k);
+      s.position.set(-6 + Math.random() * 12, Math.random() * 6, -3 + Math.random() * 6.4);
+      s.userData.v = 0.35 + Math.random() * 0.45;
+      s.userData.ph = Math.random() * 6;
+      this.group.add(s);
+      flakes.push(s);
+    }
+    const stop = this.world.onTick((dt, t) => {
+      for (const s of flakes) {
+        s.position.y -= s.userData.v * dt;
+        s.position.x += Math.sin(t + s.userData.ph) * 0.12 * dt;
+        if (s.position.y < 0.05) s.position.y = 5.5 + Math.random();
+      }
+    });
+    this.fxStop.push(() => {
+      stop();
+      gsap.to(mat, { opacity: 0, duration: 0.3, onComplete: () => flakes.forEach((f) => this.group.remove(f)) });
+    });
+  }
+
+  private ensureParticles() {
+    if (this.particleStop) return;
+    this.particleStop = this.world.onTick((dt) => {
+      for (const q of this.particles) {
+        q.life += dt;
+        q.v.y -= (q.s instanceof THREE.Mesh ? 2.4 : 0.15) * dt;
+        q.s.position.addScaledVector(q.v, dt);
+        if (q.s instanceof THREE.Mesh) {
+          q.s.rotation.z += q.spin * dt;
+          if (q.s.position.y < 0.02) { q.s.position.y = 0.02; q.v.set(q.v.x * 0.8, 0, q.v.z * 0.8); }
+        }
+        const a = 1 - q.life / q.max;
+        (q.s.material as THREE.Material & { opacity: number }).opacity = Math.max(0, a);
+      }
+      this.particles = this.particles.filter((q) => {
+        if (q.life < q.max) return true;
+        this.group.remove(q.s);
+        return false;
+      });
+    });
+  }
+
+  /** a puff of grey paper-scrap soot from a pop-up's foot */
+  soot(p: Piece) {
+    if (this.reduced()) return;
+    this.ensureParticles();
+    const at = new THREE.Vector3();
+    p.parts[0].hinge.getWorldPosition(at);
+    at.z += 0.35;
+    const greys = ['#3e3c40', '#58565a', '#78767a', '#2e2c30', '#969498'];
+    for (let i = 0; i < 34; i++) {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.06 + Math.random() * 0.09, 0.04 + Math.random() * 0.06),
+        new THREE.MeshBasicMaterial({ color: greys[i % greys.length], transparent: true, side: THREE.DoubleSide }),
+      );
+      m.position.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.15 + Math.random() * 0.3, (Math.random() - 0.5) * 0.3));
+      const a = Math.random() * Math.PI * 2;
+      const v = new THREE.Vector3(Math.cos(a) * (0.6 + Math.random() * 1.4), 1.2 + Math.random() * 1.6, Math.sin(a) * 0.8 + 0.6);
+      this.group.add(m);
+      this.particles.push({ s: m, v, life: 0, max: 1.4 + Math.random() * 1.2, spin: -6 + Math.random() * 12 });
+    }
+  }
+
+  /** sleigh-bell sparkles behind a moving pop-up */
+  trail(p: Piece, seconds: number, dir: 1 | -1) {
+    if (this.reduced()) return;
+    this.ensureParticles();
+    const mat = new THREE.SpriteMaterial({ map: STAR, transparent: true, depthWrite: false });
+    let acc = 0;
+    const at = new THREE.Vector3();
+    const stop = this.world.onTick((dt) => {
+      acc += dt * 40;
+      while (acc >= 1) {
+        acc -= 1;
+        p.marker.getWorldPosition(at);
+        const s = new THREE.Sprite(mat.clone());
+        const k = 0.08 + Math.random() * 0.14;
+        s.scale.set(k, k, k);
+        s.position.copy(at).add(new THREE.Vector3(dir * 0.3 + (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.25, 0.1));
+        this.group.add(s);
+        this.particles.push({ s, v: new THREE.Vector3(dir * (0.2 + Math.random() * 0.4), 0.05, 0), life: 0, max: dir === 1 ? 1.6 : 2.6, spin: 0 });
+      }
+    });
+    gsap.delayedCall(seconds, stop);
+  }
+
+  // ---------------- named actions (story.ts)
+
+  /** every moment of a step, at once (arriving at a step, or skipping) */
+  run(step: number, instant: boolean) {
+    for (const name of this.set.spread.steps[step]?.actions ?? []) this.fire(name, instant);
+  }
+  reset(step: number) {
+    for (const name of this.set.spread.steps[step]?.actions ?? []) this.act(name.split('@')[0], false, true);
+  }
+  /** one moment ('santa-rise', 'nudge:gifts'; any '@word' cue is ignored here) */
+  fire(name: string, instant: boolean) {
+    this.act(name.split('@')[0], instant, false);
+  }
+
+  /** the reader let go of a page without turning it: bring the scene back to life */
+  resume() {
+    this.startIdles();
+    this.startFx();
+  }
+
+  // ---------------- the last words, written across the book in gold ink
+
+  private finale?: THREE.Mesh;
+  writeFinale(instant: boolean) {
+    if (this.finale) return;
+    const c = document.createElement('canvas');
+    c.width = 2400; c.height = 760;
+    const g = c.getContext('2d')!;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    const plane = new THREE.Mesh(
+      new THREE.PlaneGeometry(10.4, 3.3),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+    );
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.set(0, 0.03, 0.55);
+    plane.renderOrder = 2;
+    this.group.add(plane);
+    this.finale = plane;
+
+    const lines = [
+      { text: 'Happy Christmas to all,', font: 'italic 600 205px "Cormorant Garamond", Georgia, serif', y: 250 },
+      { text: 'and to all a good-night!', font: 'italic 600 205px "Cormorant Garamond", Georgia, serif', y: 560 },
+    ];
+    const ink = g.createLinearGradient(0, 0, c.width, 0);
+    [['#8b5a14', 0], ['#e9c25e', 0.2], ['#fff1b8', 0.42], ['#c98f2a', 0.62], ['#f3d27a', 0.82], ['#9a6a1e', 1]]
+      .forEach(([col, t]) => ink.addColorStop(t as number, col as string));
+    const draw = (p: number) => {
+      g.clearRect(0, 0, c.width, c.height);
+      lines.forEach((ln, i) => {
+        // each line is "written" left to right, the second after the first
+        const lp = Math.max(0, Math.min(1, p * 2 - i));
+        if (lp <= 0) return;
+        g.save();
+        g.font = ln.font; g.textAlign = 'center'; g.textBaseline = 'middle';
+        const w = g.measureText(ln.text).width;
+        const x0 = c.width / 2 - w / 2 - 20;
+        g.beginPath(); g.rect(x0, 0, (w + 40) * lp, c.height); g.clip();
+        g.shadowColor = 'rgba(60,25,0,.55)'; g.shadowBlur = 10; g.shadowOffsetY = 6;
+        g.lineWidth = 9; g.strokeStyle = 'rgba(90,45,5,.55)';
+        g.strokeText(ln.text, c.width / 2, ln.y);
+        g.shadowColor = 'transparent';
+        g.fillStyle = ink;
+        g.fillText(ln.text, c.width / 2, ln.y);
+        // the nib: a little glow where the ink is still wet
+        if (lp < 1) {
+          const nx = x0 + (w + 40) * lp;
+          const r = g.createRadialGradient(nx, ln.y, 0, nx, ln.y, 90);
+          r.addColorStop(0, 'rgba(255,236,170,.9)'); r.addColorStop(1, 'rgba(255,236,170,0)');
+          g.fillStyle = r; g.fillRect(nx - 90, ln.y - 90, 180, 180);
+        }
+        g.restore();
+      });
+      tex.needsUpdate = true;
+    };
+    // clear the stage for the handwriting: the front pop-ups bow out, the verse card steps aside
+    for (const id of ['tree', 'border-bottom']) { const p = this.set.pieces.get(id); if (p) this.fade(p, 0, instant ? 0 : 0.9); }
+    window.dispatchEvent(new CustomEvent('book:finale', { detail: true }));
+    if (instant || this.reduced()) { draw(1); return; }
+    const o = { p: 0 };
+    gsap.to(o, { p: 1, duration: 4.2, ease: 'power1.inOut', onUpdate: () => draw(o.p) });
+    this.sound.bells(4);
+  }
+
+  /** world-space centre of a pop-up, for the camera to lean in on */
+  focusPoint(id: string) {
+    const p = this.set.pieces.get(id);
+    if (!p) return null;
+    const v = new THREE.Vector3();
+    p.marker.getWorldPosition(v);
+    return v;
+  }
+
+  /** a ring of little paper stars around a pop-up */
+  private twinkle(p: Piece) {
+    if (this.reduced()) return;
+    this.ensureParticles();
+    const at = new THREE.Vector3();
+    p.marker.getWorldPosition(at);
+    for (let i = 0; i < 18; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: STAR, transparent: true, depthWrite: false }));
+      const k = 0.1 + Math.random() * 0.12;
+      s.scale.set(k, k, k);
+      const a = (i / 18) * Math.PI * 2;
+      s.position.copy(at).add(new THREE.Vector3(Math.cos(a) * 0.5, Math.sin(a) * 0.6, 0.25));
+      this.group.add(s);
+      this.particles.push({ s, v: new THREE.Vector3(Math.cos(a) * 0.5, Math.sin(a) * 0.5 + 0.3, 0.1), life: 0, max: 1.1 + Math.random() * 0.5, spin: 0 });
+    }
+  }
+
+  private act(name: string, instant: boolean, undo: boolean) {
+    const done = <T extends gsap.core.Animation>(a: T) => { if (instant) a.progress(1); return a; };
+    const [kind, id] = name.split(':');
+    if (id) {
+      // generic paper moments: only when the step is first revealed
+      if (undo || instant || !this.set.pieces.has(id)) return;
+      const p = this.p(id);
+      if (kind === 'nudge') {
+        for (const a of p.acts) {
+          gsap.timeline().to(a.position, { y: 0.22, duration: 0.18, ease: 'power2.out' }).to(a.position, { y: 0, duration: 0.5, ease: 'bounce.out' });
+          gsap.fromTo(a.rotation, { z: 0 }, { z: 0.05, duration: 0.12, yoyo: true, repeat: 3, ease: 'sine.inOut' });
+        }
+        this.twinkle(p);
+        this.sound.fwip();
+      } else if (kind === 'jiggle') {
+        for (const a of p.acts) gsap.fromTo(a.scale, { x: 1.06, y: 0.94 }, { x: 1, y: 1, duration: 1.1, ease: 'elastic.out(1.2,0.25)' });
+        this.sound.fwip();
+      } else if (kind === 'soot') {
+        this.soot(p);
+        for (const a of p.acts) gsap.fromTo(a.position, { y: 0 }, { y: 0.15, duration: 0.15, yoyo: true, repeat: 1 });
+        this.sound.thump();
+      } else if (kind === 'dash') {
+        for (const a of p.acts) gsap.timeline().to(a.position, { x: -1.1, y: 0.35, duration: 0.55, ease: 'power2.in' }).to(a.position, { x: 0, y: 0, duration: 0.9, ease: 'power3.out' });
+        this.trail(p, 1.1, 1);
+        this.sound.bells(6);
+      }
+      return;
+    }
+    switch (name) {
+      case 'father-lean': {
+        // Tore open the shutters: he leans out of the window, toward us
+        const p = this.p('father');
+        for (const a of p.acts) done(gsap.to(a.position, { z: undo ? 0 : 0.3, y: undo ? 0 : -0.06, duration: undo ? 0.4 : 0.7, ease: undo ? 'power2.out' : 'back.out(2.6)' }));
+        for (const a of p.acts) done(gsap.to(a.scale, { x: undo ? 1 : 1.08, y: undo ? 1 : 1.08, duration: 0.6 }));
+        break;
+      }
+      case 'reindeer-tags': {
+        if (undo) break;
+        const tl = gsap.timeline();
+        this.set.tags.forEach((g, i) => tl.to(g.scale, { x: 1, y: 1, z: 1, duration: 0.5, ease: 'back.out(2.6)' }, i * 0.15));
+        done(tl);
+        if (!instant) this.sound.bells(5);
+        break;
+      }
+      case 'reindeer-hop': {
+        if (undo || instant) break;
+        const p = this.p('reindeer');
+        for (const a of p.acts) gsap.to(a.position, { y: 0.13, duration: 0.14, ease: 'power2.out', yoyo: true, repeat: 5 });
+        this.sound.bells();
+        break;
+      }
+      case 'finale-script': {
+        if (undo) {
+          if (this.finale) { this.group.remove(this.finale); this.finale = undefined; }
+          for (const id of ['tree', 'border-bottom']) { const p = this.set.pieces.get(id); if (p) this.fade(p, 1, 0.5); }
+          window.dispatchEvent(new CustomEvent('book:finale', { detail: false }));
+          break;
+        }
+        // let the sleigh clear the moon first
+        if (instant) this.writeFinale(true);
+        else gsap.delayedCall(1.2, () => this.writeFinale(false));
+        break;
+      }
+      case 'stockings-fill': {
+        if (undo) break;
+        const p = this.p('mantel');
+        for (const a of p.acts) done(gsap.fromTo(a.scale, { y: 1.1 }, { y: 1, duration: 0.6, ease: 'elastic.out(1,0.45)' }));
+        break;
+      }
+      case 'santa-rise': {
+        // up the chimney he rose
+        const p = this.p('santa');
+        if (undo) {
+          for (const a of p.acts) gsap.to(a.position, { y: 0, duration: 0.45, ease: 'power2.out' });
+          this.fade(p, 1, 0.3);
+          break;
+        }
+        for (const a of p.acts) done(gsap.to(a.position, { y: 2.4, duration: 0.9, ease: 'power2.in' }));
+        if (instant) this.fade(p, 0);
+        else this.fade(p, 0, 0.35, 0.55);
+        break;
+      }
+      case 'sleigh-fly-away': {
+        const p = this.p('sleigh');
+        if (undo) {
+          for (const a of p.acts) { gsap.killTweensOf(a.position); gsap.killTweensOf(a.scale); gsap.to(a.position, { x: 0, y: 0, duration: 0.7 }); gsap.to(a.scale, { x: 1, y: 1, z: 1, duration: 0.7 }); }
+          this.fade(p, 1, 0.4);
+          break;
+        }
+        for (const a of p.acts) {
+          done(gsap.to(a.position, { x: 5.2, y: 1.9, duration: 2.3, ease: 'power2.in' }));
+          done(gsap.to(a.scale, { x: 0.3, y: 0.3, z: 0.3, duration: 2.3, ease: 'power2.in' }));
+        }
+        if (instant) this.fade(p, 0);
+        else {
+          gsap.delayedCall(1.8, () => this.fade(p, 0, 0.5));
+          this.trail(p, 2.4, -1);
+          this.sound.bells(9);
+        }
+        break;
+      }
+    }
+  }
+}

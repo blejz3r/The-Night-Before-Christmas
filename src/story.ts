@@ -1,0 +1,261 @@
+/**
+ * The whole story lives here: text, steps, and where every pop-up stands on the page.
+ *
+ * Book units: a page is 6.05 wide and 6.66 deep. x runs across the open spread (-6.05 left edge,
+ * 0 the gutter, +6.05 right edge); z runs from the back of the page (-3.33) to the front (+3.33).
+ * A pop-up stands upright with its foot at (x, z) and is `h` tall; its width follows the picture.
+ */
+
+export type Enter = 'popup' | 'flyInRight' | 'dropDown' | 'pop';
+export type Idle = 'sway' | 'bob' | 'breathe' | null;
+export type FxName = 'snow' | 'soot' | 'sparkleTrail' | 'nameTags' | 'fireGlow';
+export type TextPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'bottom-center';
+export type Ground = 'parlour' | 'bedroom' | 'snow' | 'roof' | 'hearth' | 'snowNight';
+
+export interface Pop {
+  /** short name used by actions ('father', 'sleigh') */
+  id: string;
+  /** image path relative to the page */
+  src: string;
+  x: number;
+  z: number;
+  /** height in book units */
+  h: number;
+  /** lift above the page (book units): with `stick` it stands on a paper dowel */
+  y?: number;
+  stick?: boolean;
+  /** ride on another pop-up (stands just in front of it and folds with it) */
+  on?: string;
+  /** use only part of the picture, as fractions of its width (a wide row split into two cards) */
+  crop?: [number, number];
+  enter?: Enter;
+  idle?: Idle;
+}
+
+export interface Step {
+  lines: string[];
+  /** the camera leans in on this pop-up while the step is read (omit for the whole spread) */
+  focus?: string;
+  /**
+   * moments fired when the step is revealed: named ones (see life.ts) or generic
+   * 'nudge:<id>' (a paper hop and a twinkle), 'jiggle:<id>', 'soot:<id>', 'dash:<id>'.
+   * Add '@word' to hold a moment until that word is read ('santa-rise@up' waits for "up the chimney").
+   */
+  actions?: string[];
+  finale?: boolean;
+}
+
+export interface Spread {
+  id: number;
+  title: string;
+  alt: string;
+  textPosition: TextPosition;
+  /** what is printed flat on the pages */
+  ground: Ground;
+  pops: Pop[];
+  steps: Step[];
+  fx?: FxName[];
+}
+
+const S = (n: number, id: string) => `scenes/s${n}/s${n}-${id}.webp`;
+const P = (n: number, id: string, x: number, z: number, h: number, extra: Partial<Pop> = {}): Pop =>
+  ({ id, src: S(n, id), x, z, h, ...extra });
+
+export const story: Spread[] = [
+  {
+    id: 1,
+    title: 'The quiet house',
+    alt: 'A cut-paper living room at night: stockings on the fireplace, a decorated tree, an armchair, and a tiny mouse asleep on the rug.',
+    textPosition: 'top-right',
+    ground: 'parlour',
+    fx: ['fireGlow'],
+    pops: [
+      P(1, 'fireplace', -2.35, -1.75, 3.5),
+      P(1, 'tree', -4.75, -0.2, 3.1, { idle: 'sway' }),
+      P(1, 'armchair', 2.75, -0.35, 2.1),
+      P(1, 'mouse', 0.95, 1.65, 0.42, { idle: 'breathe' }),
+    ],
+    steps: [
+      { lines: ['’Twas the night before Christmas, when all through the house', 'Not a creature was stirring, not even a mouse;'] },
+      { focus: 'fireplace', actions: ['nudge:fireplace'], lines: ['The stockings were hung by the chimney with care,', 'In hopes that St. Nicholas soon would be there;'] },
+    ],
+  },
+  {
+    id: 2,
+    title: 'Visions of sugar-plums',
+    alt: 'Three children asleep under a patchwork quilt, with dream bubbles of sugar-plums and candy floating above them.',
+    textPosition: 'bottom-left',
+    ground: 'bedroom',
+    pops: [
+      P(2, 'window', -3.3, -2.15, 3.9),
+      P(2, 'bed', 1.9, -0.85, 2.3),
+      P(2, 'children', 1.75, -0.85, 0.95, { on: 'bed', y: 1.05 }),
+      P(2, 'bubbles', 1.85, -0.85, 1.25, { on: 'bed', y: 2.15, enter: 'pop', idle: 'bob' }),
+      P(2, 'tree', 4.85, -0.3, 3.2, { idle: 'sway' }),
+    ],
+    steps: [
+      { focus: 'bed', lines: ['The children were nestled all snug in their beds,', 'While visions of sugar-plums danced in their heads;'] },
+      { focus: 'window', actions: ['nudge:bubbles'], lines: ['And mamma in her ’kerchief, and I in my cap,', 'Had just settled our brains for a long winter’s nap,'] },
+    ],
+  },
+  {
+    id: 3,
+    title: 'Away to the window',
+    alt: 'A red cut-paper house in the snow under a full moon. Father in his nightcap leans out of the upper window. A snowman stands in the yard.',
+    textPosition: 'top-left',
+    ground: 'snow',
+    fx: ['snow'],
+    pops: [
+      // the pine row is two cards, one per page, so nothing straddles the gutter
+      P(3, 'trees-l', -3.15, -2.75, 2.5, { src: S(3, 'trees'), crop: [0, 0.5] }),
+      P(3, 'trees-r', 3.15, -2.75, 2.5, { src: S(3, 'trees'), crop: [0.5, 1] }),
+      P(3, 'moon', 4.1, -2.95, 0.95, { y: 3.0, stick: true }),
+      P(3, 'house', -2.6, -0.55, 3.7),
+      P(3, 'father', -2.26, -0.55, 0.68, { on: 'house', y: 1.95, idle: 'sway' }),
+      P(3, 'snowman', 2.6, 0.55, 1.9, { idle: 'sway' }),
+    ],
+    steps: [
+      { actions: ['nudge:snowman'], lines: ['When out on the lawn there arose such a clatter,', 'I sprang from my bed to see what was the matter.'] },
+      { focus: 'father', lines: ['Away to the window I flew like a flash,', 'Tore open the shutters and threw up the sash.'], actions: ['father-lean@Tore'] },
+      { focus: 'snowman', actions: ['nudge:moon'], lines: ['The moon on the breast of the new-fallen snow', 'Gave a lustre of midday to objects below,'] },
+    ],
+  },
+  {
+    id: 4,
+    title: 'A miniature sleigh',
+    alt: 'A tiny red sleigh pulled by eight reindeer flies across a huge golden moon above a snowy paper village.',
+    textPosition: 'bottom-right',
+    ground: 'snowNight',
+    fx: ['sparkleTrail'],
+    pops: [
+      P(4, 'village', -3.1, -2.2, 2.75),
+      P(4, 'sleigh', 3.0, -0.6, 1.25, { y: 2.1, stick: true, enter: 'flyInRight', idle: 'bob' }),
+      P(4, 'tree-left', -5.05, 1.2, 2.3, { idle: 'sway' }),
+      P(4, 'tree-right', 5.05, 1.2, 2.2, { idle: 'sway' }),
+      P(4, 'gifts', 2.85, 2.4, 0.62),
+    ],
+    steps: [
+      { lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
+      { focus: 'sleigh', actions: ['nudge:sleigh'], lines: ['With a little old driver, so lively and quick,', 'I knew in a moment it must be St. Nick.'] },
+      { actions: ['dash:sleigh@whistled,'], lines: ['More rapid than eagles his coursers they came,', 'And he whistled, and shouted, and called them by name;'] },
+    ],
+  },
+  {
+    id: 5,
+    title: 'On the rooftop',
+    alt: 'Santa’s sleigh full of gifts and eight reindeer in a line on a snowy paper rooftop under the moon.',
+    textPosition: 'top-left',
+    ground: 'roof',
+    fx: ['nameTags'],
+    pops: [
+      P(5, 'moon', 3.9, -2.95, 1.1, { y: 2.9, stick: true }),
+      P(5, 'house', -2.15, -0.35, 3.7),
+      // Santa, his sleigh and the whole team, landed on the roof (the team picture from spread 4)
+      P(5, 'reindeer', -2.05, -0.35, 1.25, { on: 'house', y: 1.65, src: S(4, 'sleigh') }),
+      P(5, 'tree', 4.1, 1.35, 1.45, { idle: 'sway' }),
+    ],
+    steps: [
+      { lines: ['“Now, Dasher! now, Dancer! now, Prancer and Vixen!', 'On, Comet! on, Cupid! on, Donder and Blitzen!'], actions: ['reindeer-tags'] },
+      { focus: 'house', actions: ['nudge:reindeer'], lines: ['To the top of the porch! to the top of the wall!', 'Now dash away! dash away! dash away all!”'] },
+      { focus: 'reindeer',
+        lines: [
+          'So up to the house-top the coursers they flew,',
+          'With the sleigh full of toys, and St. Nicholas too.',
+          'And then, in a twinkling, I heard on the roof',
+          'The prancing and pawing of each little hoof.',
+        ],
+        actions: ['reindeer-hop@prancing'],
+      },
+    ],
+  },
+  {
+    id: 6,
+    title: 'Down the chimney',
+    alt: 'Santa with his sack of toys bursts out of the fireplace in a puff of cut-paper soot, in a cozy living room with a tree and an armchair.',
+    textPosition: 'top-right',
+    ground: 'hearth',
+    fx: ['soot'],
+    pops: [
+      P(6, 'fireplace', -2.4, -1.65, 3.5),
+      P(6, 'santa', -2.35, -1.0, 1.9, { enter: 'dropDown', idle: 'sway' }),
+      P(6, 'tree', 4.7, -1.2, 3.3, { idle: 'sway' }),
+      P(6, 'armchair', 2.25, -0.35, 1.9),
+      P(6, 'gifts', 2.9, 1.55, 0.95),
+    ],
+    steps: [
+      { lines: ['As I drew in my head, and was turning around,', 'Down the chimney St. Nicholas came with a bound.'] },
+      { focus: 'santa', actions: ['soot:santa@soot;'], lines: ['He was dressed all in fur, from his head to his foot,', 'And his clothes were all tarnished with ashes and soot;'] },
+      { focus: 'gifts', actions: ['nudge:gifts'], lines: ['A bundle of toys he had flung on his back,', 'And he looked like a peddler just opening his pack.'] },
+    ],
+  },
+  {
+    id: 7,
+    title: 'A wink and a nod',
+    alt: 'Santa rises up the chimney above a mantel of full stockings, with a finger beside his nose, between two felt Christmas trees.',
+    textPosition: 'bottom-left',
+    ground: 'hearth',
+    pops: [
+      P(7, 'fireplace', 2.9, -1.6, 3.6),
+      P(7, 'santa', 3.45, -1.6, 1.5, { on: 'fireplace', y: 2.5, idle: 'breathe' }),
+      P(7, 'mantel', 2.9, -1.6, 1.5, { on: 'fireplace', y: 1.3 }),
+      P(7, 'tree-left', -4.6, -0.2, 3.0, { idle: 'sway' }),
+      P(7, 'tree-right', -1.95, -0.7, 3.0, { idle: 'sway' }),
+    ],
+    steps: [
+      {
+        lines: [
+          'His eyes—how they twinkled! his dimples, how merry!',
+          'His cheeks were like roses, his nose like a cherry!',
+          'His droll little mouth was drawn up like a bow,',
+          'And the beard on his chin was as white as the snow;',
+        ],
+      },
+      { focus: 'santa', actions: ['jiggle:santa@shook'],
+        lines: [
+          'He had a broad face and a little round belly,',
+          'That shook when he laughed, like a bowl full of jelly.',
+          'He was chubby and plump, a right jolly old elf,',
+          'And I laughed when I saw him, in spite of myself;',
+        ],
+      },
+      { focus: 'mantel',
+        lines: [
+          'A wink of his eye and a twist of his head',
+          'Soon gave me to know I had nothing to dread;',
+          'He spoke not a word, but went straight to his work,',
+          'And filled all the stockings; then turned with a jerk,',
+        ],
+        actions: ['stockings-fill@filled'],
+      },
+      { focus: 'fireplace',
+        lines: ['And laying his finger aside of his nose,', 'And giving a nod, up the chimney he rose;'],
+        actions: ['santa-rise@up'],
+      },
+    ],
+  },
+  {
+    id: 8,
+    title: 'Happy Christmas to all',
+    alt: 'Santa waves goodbye from his sleigh as eight reindeer carry him across the moon, trailing sparkling stars over a sleeping paper village.',
+    textPosition: 'bottom-center',
+    ground: 'snowNight',
+    fx: ['sparkleTrail'],
+    pops: [
+      P(8, 'moon', 2.3, -2.7, 1.6, { y: 2.0, stick: true }),
+      P(8, 'sleigh', -3.0, -1.0, 1.6, { y: 2.05, stick: true, idle: 'bob' }),
+      P(8, 'tree', 3.4, 0.9, 1.6, { idle: 'sway' }),
+      P(8, 'border-bottom', -3.1, 2.6, 0.62),
+    ],
+    steps: [
+      { lines: ['He sprang to his sleigh, to his team gave a whistle,', 'And away they all flew like the down of a thistle.'] },
+      {
+        lines: ['But I heard him exclaim, ere he drove out of sight,', '“Happy Christmas to all, and to all a good-night!”'],
+        actions: ['sleigh-fly-away@drove', 'finale-script@Happy'],
+        finale: true,
+      },
+    ],
+  },
+];
+
+/** the eight reindeer, in the poem’s spelling ("Donder", not "Donner") */
+export const REINDEER = ['Dasher', 'Dancer', 'Prancer', 'Vixen', 'Comet', 'Cupid', 'Donder', 'Blitzen'];

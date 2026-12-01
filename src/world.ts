@@ -1,0 +1,667 @@
+/**
+ * The pop-up book, in Three.js.
+ *
+ * Page pose, leaf bow, cover frames and the way pop-ups fold flat as a leaf closes over them are
+ * adapted from "Illustrated History of Salsa Dance" by Takeshi Young / Salsa Vida
+ * (https://www.salsahistory.com, CC BY 4.0): fold.js, book.js, hardcover.js. Changed: pop-ups are
+ * single picture cards (with a die-cut paper edge) instead of modelled props, pages are painted
+ * for this book, and the camera, lighting and effects are tuned for a Christmas-Eve table.
+ *
+ * Everything is driven by two numbers:
+ *   pos     0..N-1, fractional while a page turns (3.4 = turning from spread 3 to 4, 40% over)
+ *   closed  0 open .. 1 shut, with `edge` saying whether the front or back cover is moving
+ */
+import * as THREE from 'three';
+import { paintBackCover, paintFrontCover, paintSpread } from './pages';
+import { Pop, REINDEER, Spread, story } from './story';
+
+export const W = 6.05; // page width
+export const D = 3.33; // half page depth
+const STRIPS = 24;
+const BOARD_CENTER = 3.052;
+
+// ---------------------------------------------------------------- paper pose (after salsa fold.js)
+
+const BOW: number[] = [];
+for (let i = 0; i <= STRIPS; i++) BOW.push(0.11 * Math.sin((Math.PI * i) / STRIPS));
+function sampleBow(x: number) {
+  const u = Math.min(STRIPS, (Math.abs(x) * STRIPS) / W);
+  const i = Math.min(STRIPS - 1, Math.floor(u));
+  return BOW[i] + (BOW[i + 1] - BOW[i]) * (u - i);
+}
+interface Pose { angle: number; bow: number; lift: number }
+function pagePose(side: 1 | -1, moving: boolean, f: number): Pose {
+  const angle = moving ? Math.PI * (side === 1 ? f : f - 1) : 0;
+  return { angle, bow: moving ? side * Math.sin(Math.PI * f) : 0, lift: moving ? 0.004 : 0 };
+}
+const sheetY = (x: number, p: Pose) => sampleBow(x) * p.bow + p.lift;
+const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u); };
+
+// ---------------------------------------------------------------- textures
+
+const imgCache = new Map<string, Promise<HTMLImageElement>>();
+function loadImage(src: string) {
+  if (!imgCache.has(src)) {
+    imgCache.set(src, new Promise((res, rej) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => res(img);
+      img.onerror = rej;
+      img.src = src;
+    }));
+  }
+  return imgCache.get(src)!;
+}
+
+/** a cutout with a cream die-cut margin, plus a white silhouette for the paper back */
+function dieCut(img: HTMLImageElement, crop?: [number, number]) {
+  const sx = crop ? Math.round(img.width * crop[0]) : 0;
+  const sw = crop ? Math.round(img.width * (crop[1] - crop[0])) : img.width;
+  const max = 2048;
+  const k = Math.min(1, max / Math.max(sw, img.height));
+  const iw = Math.round(sw * k), ih = Math.round(img.height * k);
+  const border = Math.max(3, Math.round(Math.max(iw, ih) * 0.008));
+  const pad = border + 2;
+  const cw = iw + pad * 2, ch = ih + pad * 2;
+  const tint = document.createElement('canvas');
+  tint.width = cw; tint.height = ch;
+  const t = tint.getContext('2d')!;
+  t.drawImage(img, sx, 0, sw, img.height, pad, pad, iw, ih);
+  t.globalCompositeOperation = 'source-in';
+  t.fillStyle = '#f4ead3';
+  t.fillRect(0, 0, cw, ch);
+
+  const front = document.createElement('canvas');
+  front.width = cw; front.height = ch;
+  const f = front.getContext('2d')!;
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) f.drawImage(tint, Math.cos(a) * border, Math.sin(a) * border);
+  f.drawImage(img, sx, 0, sw, img.height, pad, pad, iw, ih);
+
+  const sil = document.createElement('canvas');
+  sil.width = cw; sil.height = ch;
+  const s = sil.getContext('2d')!;
+  s.fillStyle = '#000'; s.fillRect(0, 0, cw, ch);
+  const white = document.createElement('canvas');
+  white.width = cw; white.height = ch;
+  const wc = white.getContext('2d')!;
+  wc.drawImage(front, 0, 0);
+  wc.globalCompositeOperation = 'source-in';
+  wc.fillStyle = '#fff'; wc.fillRect(0, 0, cw, ch);
+  s.drawImage(white, 0, 0);
+
+  const map = new THREE.CanvasTexture(front);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const alpha = new THREE.CanvasTexture(sil);
+  return { map, alpha, aspect: cw / ch, padY: pad / ch };
+}
+
+function canvasTex(c: HTMLCanvasElement) {
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+// ---------------------------------------------------------------- pop-up pieces
+
+interface Part {
+  side: 1 | -1;
+  hinge: THREE.Object3D; act: THREE.Object3D; idle: THREE.Object3D;
+  mats: THREE.MeshLambertMaterial[];
+  x0: number; z0: number; height: number;
+  foldStart: number; foldEnd: number; forward: 1 | -1; reach: number; fit: number; pin: number;
+  layer: number;
+  /** card width, its nearest distance to the spine, and the fold angle it is at now */
+  w: number; rMin: number; angle: number;
+  /** the card's geometry and its rest heights, so it can bend like paper while it folds */
+  bend?: { g: THREE.BufferGeometry; y: Float32Array; h: number; last: number };
+}
+
+export interface Piece {
+  pop: Pop;
+  /** width and height in book units (as drawn, with the die-cut margin) */
+  w: number;
+  h: number;
+  parts: Part[];
+  /** every act/idle of this piece (a piece crossing the gutter has one per half) */
+  acts: THREE.Object3D[];
+  idles: THREE.Object3D[];
+  mats: THREE.MeshLambertMaterial[];
+  /** a point riding on the piece, for trails */
+  marker: THREE.Object3D;
+}
+
+export class SceneSet {
+  readonly sides: Record<'-1' | '1', THREE.Group> = { '-1': new THREE.Group(), '1': new THREE.Group() };
+  readonly pieces = new Map<string, Piece>();
+  readonly parts: Part[] = [];
+  tags: THREE.Mesh[] = [];
+  light?: THREE.PointLight;
+  closure = 1;
+
+  constructor(readonly spread: Spread, readonly index: number) {}
+
+  async build() {
+    let layer = 0;
+    for (const pop of this.spread.pops) {
+      const img = await loadImage(pop.src);
+      const { map, alpha, aspect, padY } = dieCut(img, pop.crop);
+      const h = pop.h * (1 + 2 * padY);
+      const w = h * aspect;
+      const lift = pop.y ?? 0;
+      const piece: Piece = { pop, w, h, parts: [], acts: [], idles: [], mats: [], marker: new THREE.Object3D() };
+      const host = pop.on ? this.pieces.get(pop.on) : undefined;
+
+      let lastGeo: THREE.BufferGeometry | null = null;
+      const makeMesh = (u0: number, u1: number, pw: number) => {
+        const g = new THREE.PlaneGeometry(pw, h, 1, 10);
+        lastGeo = g;
+        g.translate(0, h / 2, 0);
+        const uv = g.attributes.uv as THREE.BufferAttribute;
+        for (let i = 0; i < uv.count; i++) uv.setX(i, u0 + (u1 - u0) * uv.getX(i));
+        const front = new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, side: THREE.FrontSide, transparent: false });
+        const back = new THREE.MeshLambertMaterial({ color: '#e7dabd', alphaMap: alpha, alphaTest: 0.5, side: THREE.BackSide });
+        const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5 });
+        const mf = new THREE.Mesh(g, front), mb = new THREE.Mesh(g, back);
+        for (const m of [mf, mb]) { m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depth; }
+        piece.mats.push(front, back);
+        return [mf, mb] as const;
+      };
+
+      const stickMesh = (x: number) => {
+        const sm = new THREE.MeshLambertMaterial({ color: '#c9a571' });
+        piece.mats.push(sm);
+        const s = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, lift, 6), sm);
+        s.position.set(x, lift / 2, -0.03);
+        s.castShadow = true;
+        return s;
+      };
+
+      if (host) {
+        // ride on the host: in front of it, on whichever half holds our centre
+        const part = host.parts.find((p) => (p.side === 1) === pop.x >= 0) ?? host.parts[0];
+        const node = new THREE.Object3D();
+        node.position.set(pop.x - part.x0, lift, 0.05 + 0.02 * layer);
+        const act = new THREE.Object3D(), idle = new THREE.Object3D();
+        node.add(act); act.add(idle);
+        const [mf, mb] = makeMesh(0, 1, w);
+        idle.add(mf, mb);
+        part.idle.add(node);
+        piece.acts.push(act); piece.idles.push(idle);
+        piece.marker.position.set(0, h * 0.5, 0.05);
+        idle.add(piece.marker);
+      } else {
+        const x0 = pop.x - w / 2, x1 = pop.x + w / 2;
+        const spans: { side: 1 | -1; a: number; b: number }[] =
+          x0 < -0.02 && x1 > 0.02 ? [{ side: -1, a: x0, b: -0.004 }, { side: 1, a: 0.004, b: x1 }] : [{ side: pop.x < 0 ? -1 : 1, a: x0, b: x1 }];
+        for (const s of spans) {
+          const pw = s.b - s.a, cx = (s.a + s.b) / 2;
+          const u0 = (s.a - x0) / w, u1 = (s.b - x0) / w;
+          const hinge = new THREE.Object3D();
+          hinge.position.set(cx, 0.006, pop.z);
+          const act = new THREE.Object3D(), idle = new THREE.Object3D();
+          hinge.add(act); act.add(idle);
+          const [mf, mb] = makeMesh(u0, u1, pw);
+          mf.position.y = lift; mb.position.y = lift;
+          idle.add(mf, mb);
+          if (pop.stick && lift > 0 && pop.x >= s.a && pop.x <= s.b) idle.add(stickMesh(pop.x - cx));
+          this.sides[String(s.side) as '1' | '-1'].add(hinge);
+          const near = s.side === 1 ? 0.03 : -W + 0.03, far = s.side === 1 ? W - 0.03 : -0.03;
+          const fit = Math.min(1, (far - near) / pw);
+          const pin = Math.max(near + (pw * fit) / 2, Math.min(far - (pw * fit) / 2, cx));
+          // fold timing is planned once every piece is built (planFolds)
+          const part: Part = {
+            side: s.side, hinge, act, idle, mats: piece.mats, x0: cx, z0: pop.z, height: lift + h,
+            foldStart: 0, foldEnd: 1, forward: -1, reach: 1, fit, pin, layer: layer++,
+            w: pw, rMin: Math.max(0.12, Math.abs(cx) - pw / 2), angle: 0,
+          };
+          const geo = lastGeo as THREE.BufferGeometry | null;
+          if (geo) {
+            const pa = geo.attributes.position as THREE.BufferAttribute;
+            const ys = new Float32Array(pa.count);
+            for (let k = 0; k < pa.count; k++) ys[k] = pa.getY(k);
+            part.bend = { g: geo, y: ys, h, last: -1 };
+          }
+          piece.parts.push(part); this.parts.push(part);
+          piece.acts.push(act); piece.idles.push(idle);
+        }
+        piece.marker.position.set(pop.x - piece.parts[0].x0, lift + h * 0.5, 0.05);
+        piece.idles[0].add(piece.marker);
+      }
+      this.pieces.set(pop.id, piece);
+    }
+
+    if (this.spread.fx?.includes('fireGlow')) {
+      const fp = this.pieces.get('fireplace');
+      if (fp) {
+        this.light = new THREE.PointLight('#ff9a3c', 0, 6, 1.6);
+        this.light.position.set(0, 1.0, 0.9);
+        fp.idles[0].add(this.light);
+      }
+    }
+    if (this.spread.fx?.includes('nameTags')) this.buildTags();
+    this.planFolds();
+    this.setClosure(1);
+  }
+
+  /**
+   * Decide how and when each card folds.
+   * - A card's height includes anything riding on it (the children on the bed, Santa in the chimney).
+   * - It folds back, face up, if there is room behind it; otherwise forward, face down (after salsa).
+   * - On each page the cards fold strictly back to front: the back row lies down first and the front
+   *   row last, on top of it, so they never pass through one another. Opening runs the same order backwards.
+   * - setClosure() also keeps every card inside its half of the gap between the two leaves.
+   */
+  private planFolds() {
+    for (const piece of this.pieces.values()) {
+      if (!piece.pop.on) continue;
+      const host = this.pieces.get(piece.pop.on);
+      if (!host) continue;
+      const top = (piece.pop.y ?? 0) + piece.h;
+      for (const p of host.parts) p.height = Math.max(p.height, top);
+    }
+    for (const side of [-1, 1] as const) {
+      const list = this.parts.filter((p) => p.side === side).sort((a, b) => a.z0 - b.z0 || Math.abs(b.x0) - Math.abs(a.x0));
+      const n = list.length;
+      list.forEach((p, k) => {
+        // every card starts easing down the moment the leaf moves; the back row stays ahead of the
+        // front row the whole way (earlier start AND earlier finish), so the order never crosses
+        const u = n > 1 ? k / (n - 1) : 0;
+        p.foldStart = 0.14 * u;
+        p.foldEnd = 0.55 + 0.33 * u;
+        p.layer = k;
+        p.forward = D + p.z0 >= p.height * 0.44 ? -1 : 1;
+        const avail = p.forward === -1 ? p.z0 + D - 0.06 : D - 0.06 - p.z0;
+        p.reach = Math.min(1, Math.max(0.05, avail / p.height));
+      });
+    }
+  }
+
+  private buildTags() {
+    const r = this.pieces.get('reindeer');
+    if (!r) return;
+    const idle = r.idles[0];
+    const span = r.w * (r.pop.src.includes('s4-sleigh') ? 0.66 : 0.92);
+    const left = -r.w / 2 + r.w * 0.04;
+    REINDEER.forEach((name, i) => {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 96;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#f7ecd3'; g.fillRect(4, 4, 248, 88);
+      g.strokeStyle = 'rgba(150,108,56,.6)'; g.lineWidth = 3; g.strokeRect(6, 6, 244, 84);
+      g.fillStyle = '#a4202c'; g.font = '46px "IM Fell English", Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(name, 128, 50);
+      const tex = canvasTex(c);
+      const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.19), new THREE.MeshLambertMaterial({ map: tex }));
+      const string = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, i % 2 ? 0.25 : 0.5, 4), new THREE.MeshBasicMaterial({ color: '#6b4a2b' }));
+      const holder = new THREE.Object3D();
+      const sh = i % 2 ? 0.25 : 0.5;
+      string.position.y = sh / 2;
+      tag.position.y = sh + 0.09;
+      holder.add(string, tag);
+      holder.position.set(left + (span * (i + 0.5)) / REINDEER.length, r.pop.h * 0.9, 0.04);
+      holder.scale.setScalar(0.001);
+      idle.add(holder);
+      this.tags.push(holder as unknown as THREE.Mesh);
+    });
+  }
+
+  /** 0 = every pop-up standing, 1 = folded flat */
+  setClosure(c: number) {
+    this.closure = c;
+    // the gap between this page and the leaf closing over it; each side keeps to its half of it
+    const half = (Math.PI * (1 - c)) / 2;
+    const tanHalf = half < Math.PI / 2 - 1e-3 ? Math.tan(half) : Infinity;
+    for (const p of this.parts) {
+      let a = (smooth((c - p.foldStart) / (p.foldEnd - p.foldStart)) * Math.PI) / 2;
+      if (tanHalf !== Infinity) {
+        const room = p.rMin * tanHalf * 0.9;
+        if (room < p.height) a = Math.max(a, Math.acos(Math.max(0, room / p.height)));
+      }
+      p.angle = a;
+      const t = a / (Math.PI / 2);
+      const down = Math.sin(a);
+      p.hinge.rotation.x = p.forward * a;
+      p.hinge.scale.y = 1 + (p.reach - 1) * down;
+      p.hinge.scale.x = 1 + (p.fit - 1) * down;
+      p.hinge.position.x = p.x0 + (p.pin - p.x0) * down;
+      // paper resists: mid-fold the top of the card lags behind its foot, so it bends rather than swings stiffly
+      const b = p.bend;
+      if (b) {
+        const amount = -p.forward * 0.45 * Math.sin(Math.PI * t);
+        if (Math.abs(amount - b.last) > 1e-4) {
+          b.last = amount;
+          const pa = b.g.attributes.position as THREE.BufferAttribute;
+          for (let k = 0; k < pa.count; k++) {
+            const y = b.y[k];
+            const th = amount * Math.pow(Math.max(0, y) / b.h, 1.5);
+            pa.setY(k, y * Math.cos(th));
+            pa.setZ(k, y * Math.sin(th));
+          }
+          pa.needsUpdate = true;
+        }
+      }
+    }
+  }
+
+  /** place the parts on a (possibly bowed) leaf */
+  setPose(side: 1 | -1, pose: Pose, angle: number) {
+    const g = this.sides[String(side) as '1' | '-1'];
+    g.rotation.z = angle;
+    for (const p of this.parts) {
+      if (p.side !== side) continue;
+      const down = Math.sin(p.angle);
+      p.hinge.position.y = 0.006 + sheetY(p.x0, pose) + down * (0.004 + 0.0035 * p.layer);
+    }
+  }
+
+  setVisible(v: boolean) {
+    this.sides['-1'].visible = v;
+    this.sides['1'].visible = v;
+  }
+}
+
+// ---------------------------------------------------------------- the world
+
+export class World {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(34, 1, 0.5, 90);
+  private root = new THREE.Group();
+  private roller = new THREE.Group();
+  private halves: Record<'-1' | '1', THREE.Group> = { '-1': new THREE.Group(), '1': new THREE.Group() };
+  private base: Record<'-1' | '1', THREE.Mesh> = {} as never;
+  private turning: Record<'-1' | '1', THREE.Mesh> = {} as never;
+  private pageTex = new Map<number, THREE.CanvasTexture>();
+  readonly sets = new Map<number, SceneSet>();
+  private building = new Map<number, Promise<SceneSet>>();
+  private key: THREE.DirectionalLight;
+  private ribbon!: THREE.Mesh;
+  private jackets: Record<'-1' | '1', THREE.Mesh> = {} as never;
+
+  pos = 0;
+  closed = 1;
+  edge: 'front' | 'back' = 'front';
+  roll = 0; // 0..1 turning the closed book over (back cover -> front cover)
+  yaw = 0;
+  pitch = 0;
+  /** where the camera leans in during a step: a point on the page and how far in (k 0..1) */
+  focus = { x: 0, y: 1, z: 0, k: 0 };
+  fit = 1; // 1 desktop; phones zoom out a little
+  private dirty = true;
+  private tickers = new Set<(dt: number, t: number) => void>();
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setClearColor(0, 0);
+
+    this.scene.add(this.roller);
+    this.roller.add(this.root);
+    const hemi = new THREE.HemisphereLight('#fffaf1', '#cfc3a8', 1.75);
+    this.scene.add(hemi);
+    this.key = new THREE.DirectionalLight('#fff1da', 2.1);
+    this.key.position.set(-4.8, 9, 5.2);
+    this.key.castShadow = true;
+    const mobile = Math.min(window.innerWidth, window.innerHeight) < 600;
+    this.key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+    this.key.shadow.normalBias = 0.018;
+    this.key.shadow.bias = -0.00022;
+    Object.assign(this.key.shadow.camera, { left: -8, right: 8, top: 7, bottom: -7, near: 0.3, far: 25 });
+    this.scene.add(this.key);
+
+    // a soft contact shadow under the book on the table
+    const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.32 }));
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = -0.47;
+    shadowPlane.receiveShadow = true;
+    this.scene.add(shadowPlane);
+
+    this.buildBook();
+    const loop = (now: number) => {
+      requestAnimationFrame(loop);
+      const t = now / 1000;
+      const dt = Math.min(0.05, t - (this.lastT || t));
+      this.lastT = t;
+      if (this.tickers.size) { this.tickers.forEach((f) => f(dt, t)); this.dirty = true; }
+      if (this.dirty) { this.dirty = false; this.draw(); }
+    };
+    requestAnimationFrame(loop);
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+  }
+  private lastT = 0;
+
+  onTick(f: (dt: number, t: number) => void) { this.tickers.add(f); return () => { this.tickers.delete(f); }; }
+  request() { this.dirty = true; }
+
+  // ---------------- construction
+
+  private buildBook() {
+    for (const s of [-1, 1] as const) {
+      const half = this.halves[String(s) as '1' | '-1'];
+      this.root.add(half);
+      const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
+        m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; half.add(m); return m;
+      };
+      // board (cloth over grey board) and the page block
+      box(s * BOARD_CENTER, -0.37, 0, 6.2, 0.1, 6.89, '#73252a');
+      box(s * BOARD_CENTER, -0.31, 0, 6.16, 0.03, 6.84, '#5c1d22');
+      const block = box(s * 3.03, -0.155, 0, 6.06, 0.29, 6.7, '#e6d6ad');
+      (block as unknown as { material: THREE.Material[] }).material = [
+        new THREE.MeshLambertMaterial({ color: '#d8c69c' }), new THREE.MeshLambertMaterial({ color: '#d8c69c' }),
+        new THREE.MeshLambertMaterial({ color: '#efe0b8' }), new THREE.MeshLambertMaterial({ color: '#cdb98e' }),
+        new THREE.MeshLambertMaterial({ color: '#dccaa0' }), new THREE.MeshLambertMaterial({ color: '#dccaa0' }),
+      ];
+      // jacket print on the outside of the board
+      const jacket = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 6.89), new THREE.MeshLambertMaterial({ color: '#7f1b27' }));
+      this.jackets[String(s) as '1' | '-1'] = jacket;
+      jacket.rotation.x = Math.PI / 2;
+      jacket.rotation.z = Math.PI;
+      jacket.position.set(s * BOARD_CENTER, -0.4205, 0);
+      half.add(jacket);
+      // the static page on top of the block
+      const page = this.leaf(s);
+      this.base[String(s) as '1' | '-1'] = page;
+      half.add(page);
+      // the leaf that turns
+      const turning = this.leaf(s);
+      turning.visible = false;
+      (turning.material as THREE.MeshLambertMaterial).side = THREE.FrontSide;
+      turning.castShadow = true;
+      this.turning[String(s) as '1' | '-1'] = turning;
+      this.root.add(turning);
+    }
+    // spine and a stitched seam down the gutter
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 6.86), new THREE.MeshLambertMaterial({ color: '#66513a' }));
+    spine.position.set(0, -0.36, 0);
+    this.root.add(spine);
+    const seamMat = new THREE.MeshLambertMaterial({ color: '#a58d64' });
+    for (let z = -3.2; z < 3.2; z += 0.36) {
+      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.1, 5), seamMat);
+      st.rotation.z = Math.PI / 2; st.position.set(0, 0.012, z); this.root.add(st);
+    }
+    // a ribbon bookmark hanging over the front edge
+    this.ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.02, 0.9), new THREE.MeshLambertMaterial({ color: '#963f32' }));
+    this.ribbon.position.set(0.31, -0.42, 3.5);
+    this.ribbon.rotation.y = -0.13;
+    this.root.add(this.ribbon);
+  }
+
+  /** is a screen point over the open book (for dragging pages) or the table (for turning the view)? */
+  hitsBook(clientX: number, clientY: number) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit)) return false;
+    return Math.abs(hit.x) < 6.3 && Math.abs(hit.z) < 3.55;
+  }
+
+  /** print the cloth jackets (after the fonts have loaded) */
+  paintCovers() {
+    for (const s of [-1, 1] as const) {
+      const m = this.jackets[String(s) as '1' | '-1'].material as THREE.MeshLambertMaterial;
+      m.map = canvasTex(s === -1 ? paintFrontCover() : paintBackCover());
+      m.color.set('#ffffff');
+      m.needsUpdate = true;
+    }
+    this.dirty = true;
+  }
+
+  /** a page leaf (salsa book.js leaf(), flat profile) */
+  private leaf(side: 1 | -1) {
+    const p: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (let j = 0; j <= 1; j++) for (let i = 0; i <= STRIPS; i++) {
+      const u = i / STRIPS;
+      p.push(side * W * u, 0, (j * 2 - 1) * D + 0.044 * Math.sin(u * Math.PI) + 0.015 * u * side);
+      uv.push((1 + side * u) / 2, 1 - j);
+    }
+    for (let i = 0; i < STRIPS; i++) {
+      const a = i, b = i + 1, c = i + STRIPS + 1, d = c + 1;
+      if (side === 1) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide }));
+    m.receiveShadow = true;
+    return m;
+  }
+
+  private shapeLeaf(m: THREE.Mesh, side: 1 | -1, pose: Pose) {
+    const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+    for (let j = 0; j <= 1; j++) for (let k = 0; k <= STRIPS; k++) {
+      const u = k / STRIPS, x = side * W * u;
+      pos.setXYZ(j * (STRIPS + 1) + k, x, sheetY(x, pose), (j * 2 - 1) * D + 0.044 * Math.sin(u * Math.PI) + 0.015 * side * u);
+    }
+    pos.needsUpdate = true;
+    m.geometry.computeVertexNormals();
+    m.rotation.z = pose.angle;
+  }
+
+  page(i: number) {
+    if (!this.pageTex.has(i)) this.pageTex.set(i, canvasTex(paintSpread(story[i], i, story.length)));
+    return this.pageTex.get(i)!;
+  }
+
+  /** build a spread's pop-ups (loads its images); cached */
+  prepare(i: number): Promise<SceneSet> {
+    if (i < 0 || i >= story.length) return Promise.reject(new Error('no spread'));
+    if (!this.building.has(i)) {
+      const set = new SceneSet(story[i], i);
+      this.building.set(i, set.build().then(() => {
+        this.root.add(set.sides['-1'], set.sides['1']);
+        set.setVisible(false);
+        this.sets.set(i, set);
+        this.page(i);
+        return set;
+      }));
+    }
+    return this.building.get(i)!;
+  }
+
+  // ---------------- per-frame pose
+
+  /** apply pos / closed / edge to the paper, the boards and the pop-ups */
+  display() {
+    const last = story.length - 1;
+    const pos = Math.max(0, Math.min(last, this.pos));
+    const lo = Math.min(last, Math.floor(pos + 1e-6));
+    const f = pos - lo;
+    const moving = f > 1e-4 && lo < last;
+    const closed = this.closed;
+    const coverAngle = (s: 1 | -1) =>
+      this.edge === 'front' ? (s === -1 ? -Math.PI * closed : 0) : (s === 1 ? Math.PI * closed : 0);
+
+    for (const s of [-1, 1] as const) {
+      const key = String(s) as '1' | '-1';
+      this.halves[key].rotation.z = coverAngle(s);
+      const mat = this.base[key].material as THREE.MeshLambertMaterial;
+      const want = this.page(s === 1 && moving ? lo + 1 : lo);
+      if (mat.map !== want) { mat.map = want; mat.needsUpdate = true; }
+      const leaf = this.turning[key];
+      leaf.visible = moving;
+      if (moving) {
+        const lm = leaf.material as THREE.MeshLambertMaterial;
+        const tex = this.page(s === 1 ? lo : lo + 1);
+        if (lm.map !== tex) { lm.map = tex; lm.needsUpdate = true; }
+        this.shapeLeaf(leaf, s, pagePose(s, true, f));
+      }
+    }
+
+    for (const [i, set] of this.sets) {
+      const show = i === lo || (moving && i === lo + 1);
+      set.setVisible(show);
+      if (!show) continue;
+      if (i === lo) {
+        // the spread a leaf is leaving starts folding the instant the leaf lifts (front-loaded curve);
+        // the spread it lands on opens slowly and only finishes as the leaf settles
+        set.setClosure(Math.max(closed, moving ? 1 - Math.pow(1 - f, 1.7) : 0));
+        set.setPose(-1, pagePose(-1, false, 0), coverAngle(-1));
+        if (moving) { const p = pagePose(1, true, f); set.setPose(1, p, p.angle); }
+        else set.setPose(1, pagePose(1, false, 0), coverAngle(1));
+      } else {
+        set.setClosure(1 - Math.pow(f, 1.7));
+        const p = pagePose(-1, true, f);
+        set.setPose(-1, p, p.angle);
+        set.setPose(1, pagePose(1, false, 0), 0);
+      }
+    }
+    this.ribbon.visible = closed < 0.98;
+    this.dirty = true;
+  }
+
+  // ---------------- camera
+
+  private resize() {
+    const w = this.canvas.clientWidth || window.innerWidth, h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.dirty = true;
+  }
+
+  private draw() {
+    // the closed book rolls over (back cover -> front) for "Read again"
+    const r = this.roll;
+    const ease = r * r * (3 - 2 * r);
+    this.roller.rotation.z = Math.PI * ease;
+    this.roller.position.set(0, 3.2 * Math.sin(Math.PI * ease) ** 1.2, 0);
+    this.root.position.x = 0;
+
+    const closedShift = this.closed * (this.edge === 'front' ? 1 : -1) * BOARD_CENTER;
+    const targetX = this.roll > 0 ? -BOARD_CENTER * (1 - 2 * ease) : closedShift;
+    const aspect = this.camera.aspect;
+    // fit the spread (and its tall pop-ups) in view
+    const halfW = (6.35 - this.closed * 2.6) * (this.closed > 0.5 ? 1 : this.fit);
+    const vfov = (this.camera.fov * Math.PI) / 180;
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+    const distW = halfW / Math.tan(hfov / 2);
+    const distH = ((5.5 + this.closed * 0.4) * (aspect < 1 ? 0.55 : 1)) / Math.tan(vfov / 2);
+    const dist = Math.max(distW, distH) * 1.02;
+    const base = aspect < 1 ? 0.78 : 0.5;
+    const angle = base + this.closed * (1 - base) + this.pitch;
+    const baseY = (aspect < 1 ? 0.9 : 1.25) * (1 - this.closed);
+    const k = this.focus.k * (1 - this.closed);
+    const cx = targetX + (this.focus.x - targetX) * k;
+    const cy = baseY + (this.focus.y - baseY) * k;
+    const cz = 0.2 + (this.focus.z - 0.2) * k;
+    const d = dist * (1 - 0.36 * k);
+    this.camera.position.set(
+      cx + Math.sin(this.yaw) * Math.cos(angle) * d,
+      cy + Math.sin(angle) * d,
+      cz + Math.cos(this.yaw) * Math.cos(angle) * d,
+    );
+    this.camera.lookAt(cx, cy, cz);
+    this.renderer.render(this.scene, this.camera);
+  }
+}

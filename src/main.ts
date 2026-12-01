@@ -5,7 +5,7 @@ import '@fontsource/cormorant-garamond/600-italic.css';
 import './style.css';
 import gsap from 'gsap';
 import { Sound } from './audio';
-import { VerseCard } from './card';
+import { tearSlip, VerseCard } from './card';
 import { SpreadLife } from './life';
 import { NARRATION } from './narration';
 import { WORD_TIMES } from './narration-words';
@@ -17,6 +17,9 @@ const root = $('app');
 const live = $('verse-live');
 const below = $('below');
 const cards = $('cards');
+const slip = $('slip');
+const slipText = $('slip-text');
+tearSlip($('slip-paper'));
 const loader = $('loader');
 const strip = $('strip-fill');
 
@@ -33,12 +36,17 @@ const single = () => mqPhone.matches;
 const world = new World($('world') as unknown as HTMLCanvasElement);
 function layout() {
   root.classList.toggle('single', single());
+  // the reading slip stays in one place: under the book on desktop, under the diorama on phones
+  const host = single() ? below : cards;
+  if (slip.parentElement !== host) host.appendChild(slip);
+  slip.classList.toggle('flow', single());
   // phones: lean in so the pop-ups fill the width (the outer page margins crop a little)
-  world.fit = single() ? 0.8 : 1;
+  world.fit = single() ? 0.8 : 1.1;
+  world.raise = single() ? 0 : 0.085;
   world.request();
 }
 layout();
-addEventListener('resize', () => { layout(); active?.card.mount(cards, below); });
+addEventListener('resize', () => layout());
 
 // ---------------------------------------------------------------- motion
 
@@ -89,6 +97,7 @@ function hud() {
   const i = state.kind === 'spread' ? state.i : state.kind === 'end' ? story.length : -1;
   stars.forEach((s, k) => { s.classList.toggle('on', k === i); s.classList.toggle('done', k < i); s.setAttribute('aria-current', k === i ? 'page' : 'false'); });
   root.dataset.state = state.kind;
+  if (state.kind !== 'spread') root.classList.remove('finale');
 }
 function announce() {
   if (state.kind === 'cover') live.textContent = '’Twas the Night Before Christmas, by Clement Clarke Moore, 1823. A pop-up storybook. Press the right arrow, space, or tap to open.';
@@ -102,8 +111,8 @@ function announce() {
 async function activate(i: number, prime = true): Promise<Active> {
   const set = await world.prepare(i);
   const life = new SpreadLife(world, set, sound, reduced);
-  const card = new VerseCard(story[i], reduced, single, WORD_TIMES.slice(stepOffsets[i], stepOffsets[i] + story[i].steps.length));
-  card.mount(cards, below);
+  const card = new VerseCard(story[i], reduced, WORD_TIMES.slice(stepOffsets[i], stepOffsets[i] + story[i].steps.length));
+  card.mount(slipText);
   if (prime) life.prime();
   return { i, life, card };
 }
@@ -114,9 +123,11 @@ function retire(a: Active | null) {
 }
 function arrive(a: Active, step: number, entrances = true) {
   active = a;
+  root.classList.remove('finale');
   a.card.show();
   a.card.setStep(step, true);
   a.life.land(step, entrances);
+  if (step === 0) scheduleMoments(a, a.i, 0);
   announce();
   focusStep();
 }
@@ -199,12 +210,16 @@ async function toCover() {
 
 // ---------------------------------------------------------------- moments held until their word is read
 
-let cueCalls: gsap.core.Tween[] = [];
-function clearCues() { cueCalls.forEach((c) => c.kill()); cueCalls = []; }
+let cueCalls: { call: gsap.core.Tween; run: () => void }[] = [];
+/** drop the moments still waiting for their word; with `flush` they happen at once instead (the reader moved on) */
+function clearCues(flush = false) {
+  cueCalls.forEach((c) => { c.call.kill(); if (flush) c.run(); });
+  cueCalls = [];
+}
 const letters = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
 /** fire a step's moments; any 'name@word' waits for that word (from the narration, or a reading pace) */
 function scheduleMoments(a: Active, i: number, step: number) {
-  clearCues();
+  clearCues(true);
   const st = story[i].steps[step];
   const words = st.lines.flatMap((ln, li) => ln.split(' ').map((w, wi) => ({ w, li, wi })));
   for (const name of st.actions ?? []) {
@@ -219,7 +234,7 @@ function scheduleMoments(a: Active, i: number, step: number) {
       }
     }
     if (delay < 0.05) a.life.fire(name, false);
-    else cueCalls.push(gsap.delayedCall(delay, () => { if (active === a) a.life.fire(name, false); }));
+    else cueCalls.push({ call: gsap.delayedCall(delay, () => { if (active === a) a.life.fire(name, false); }), run: () => { if (active === a) a.life.fire(name, true); } });
   }
 }
 
@@ -311,8 +326,7 @@ audio.addEventListener('timeupdate', () => {
 // the closing words are written on the book itself: the card steps aside (and comes back if you go back)
 addEventListener('book:finale', (e) => {
   if (!active) return;
-  if ((e as CustomEvent).detail) gsap.to(active.card.el, { autoAlpha: 0, duration: 0.8, delay: 1.4 });
-  else gsap.to(active.card.el, { autoAlpha: 1, duration: 0.4 });
+  root.classList.toggle('finale', (e as CustomEvent).detail);
 });
 
 // light each word as it is read

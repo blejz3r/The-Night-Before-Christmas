@@ -112,10 +112,16 @@ interface Part {
   x0: number; z0: number; height: number;
   foldStart: number; foldEnd: number; forward: 1 | -1; reach: number; fit: number; pin: number;
   layer: number;
+  /** how high above the leaf it lies once flat: above every card folded before it, riders included */
+  stack: number;
   /** card width, its nearest distance to the spine, and the fold angle it is at now */
   w: number; rMin: number; angle: number;
   /** the card's geometry and its rest heights, so it can bend like paper while it folds */
   bend?: { g: THREE.BufferGeometry; y: Float32Array; h: number; last: number };
+  /** cards riding on this one: they bend with it so they never slip behind it */
+  riders: { g: THREE.BufferGeometry; y: Float32Array; lift: number }[];
+  /** the x range the card covers when it lies flat (after pinning), to keep it clear of the bowed leaf */
+  span: [number, number];
 }
 
 export interface Piece {
@@ -179,14 +185,22 @@ export class SceneSet {
       };
 
       if (host) {
-        // ride on the host: in front of it, on whichever half holds our centre
+        // ride on the host: in front of it, on whichever half holds our centre. Each rider gets its
+        // own depth (so two riders that overlap, like Santa and the mantel, never fight for the same pixels)
         const part = host.parts.find((p) => (p.side === 1) === pop.x >= 0) ?? host.parts[0];
         const node = new THREE.Object3D();
-        node.position.set(pop.x - part.x0, lift, 0.05 + 0.02 * layer);
+        node.position.set(pop.x - part.x0, lift, 0.035 + 0.03 * part.riders.length);
         const act = new THREE.Object3D(), idle = new THREE.Object3D();
         node.add(act); act.add(idle);
         const [mf, mb] = makeMesh(0, 1, w);
         idle.add(mf, mb);
+        const rg = lastGeo as THREE.BufferGeometry | null;
+        if (rg) {
+          const pa = rg.attributes.position as THREE.BufferAttribute;
+          const ys = new Float32Array(pa.count);
+          for (let k = 0; k < pa.count; k++) ys[k] = pa.getY(k);
+          part.riders.push({ g: rg, y: ys, lift });
+        }
         part.idle.add(node);
         piece.acts.push(act); piece.idles.push(idle);
         piece.marker.position.set(0, h * 0.5, 0.05);
@@ -213,8 +227,9 @@ export class SceneSet {
           // fold timing is planned once every piece is built (planFolds)
           const part: Part = {
             side: s.side, hinge, act, idle, mats: piece.mats, x0: cx, z0: pop.z, height: lift + h,
-            foldStart: 0, foldEnd: 1, forward: -1, reach: 1, fit, pin, layer: layer++,
-            w: pw, rMin: Math.max(0.12, Math.abs(cx) - pw / 2), angle: 0,
+            foldStart: 0, foldEnd: 1, forward: -1, reach: 1, fit, pin, layer: layer++, stack: 0.004,
+            w: pw, rMin: Math.max(0.12, Math.abs(cx) - pw / 2), angle: 0, riders: [],
+            span: [Math.min(s.a, pin - (pw * fit) / 2), Math.max(s.b, pin + (pw * fit) / 2)],
           };
           const geo = lastGeo as THREE.BufferGeometry | null;
           if (geo) {
@@ -264,14 +279,19 @@ export class SceneSet {
     for (const side of [-1, 1] as const) {
       const list = this.parts.filter((p) => p.side === side).sort((a, b) => a.z0 - b.z0 || Math.abs(b.x0) - Math.abs(a.x0));
       const n = list.length;
+      let stack = 0.004;
       list.forEach((p, k) => {
+        p.stack = stack;
+        stack += 0.0035 + (p.riders.length ? 0.02 + 0.03 * p.riders.length : 0);
         // every card starts easing down the moment the leaf moves; the back row stays ahead of the
         // front row the whole way (earlier start AND earlier finish), so the order never crosses
         const u = n > 1 ? k / (n - 1) : 0;
         p.foldStart = 0.14 * u;
         p.foldEnd = 0.55 + 0.33 * u;
         p.layer = k;
-        p.forward = D + p.z0 >= p.height * 0.44 ? -1 : 1;
+        // a card carrying riders always lies back, face up: folding forward would push its riders
+        // through the page and out the other side of the leaf
+        p.forward = p.riders.length || D + p.z0 >= p.height * 0.44 ? -1 : 1;
         const avail = p.forward === -1 ? p.z0 + D - 0.06 : D - 0.06 - p.z0;
         p.reach = Math.min(1, Math.max(0.05, avail / p.height));
       });
@@ -340,6 +360,17 @@ export class SceneSet {
             pa.setZ(k, y * Math.sin(th));
           }
           pa.needsUpdate = true;
+          // riders follow the same curve, measured from the host's foot, so they stay in front of it
+          for (const r of p.riders) {
+            const ra = r.g.attributes.position as THREE.BufferAttribute;
+            for (let k = 0; k < ra.count; k++) {
+              const Y = r.lift + r.y[k];
+              const th = amount * Math.pow(Math.max(0, Y) / b.h, 1.5);
+              ra.setY(k, Y * Math.cos(th) - r.lift);
+              ra.setZ(k, Y * Math.sin(th));
+            }
+            ra.needsUpdate = true;
+          }
         }
       }
     }
@@ -352,7 +383,14 @@ export class SceneSet {
     for (const p of this.parts) {
       if (p.side !== side) continue;
       const down = Math.sin(p.angle);
-      p.hinge.position.y = 0.006 + sheetY(p.x0, pose) + down * (0.004 + 0.0035 * p.layer);
+      const foot = sheetY(p.x0, pose);
+      // a card lying down is flat but the leaf under it bows: lift it to the highest point of the leaf
+      // under its whole width, or its ends poke through to the other side of the paper mid-turn
+      let top = foot;
+      if (down > 1e-3 && pose.bow !== 0) {
+        for (let k = 0; k <= 8; k++) top = Math.max(top, sheetY(p.span[0] + ((p.span[1] - p.span[0]) * k) / 8, pose));
+      }
+      p.hinge.position.y = 0.006 + foot + (top - foot) * down + down * p.stack;
     }
   }
 
@@ -389,6 +427,8 @@ export class World {
   /** where the camera leans in during a step: a point on the page and how far in (k 0..1) */
   focus = { x: 0, y: 1, z: 0, k: 0 };
   fit = 1; // 1 desktop; phones zoom out a little
+  /** move the open book up the screen by this fraction of its height (desktop: room for the reading slip below) */
+  raise = 0;
   private dirty = true;
   private tickers = new Set<(dt: number, t: number) => void>();
 
@@ -651,17 +691,22 @@ export class World {
     const base = aspect < 1 ? 0.78 : 0.5;
     const angle = base + this.closed * (1 - base) + this.pitch;
     const baseY = (aspect < 1 ? 0.9 : 1.25) * (1 - this.closed);
-    const k = this.focus.k * (1 - this.closed);
+    // the camera only leans a little toward what a step is about, so the book keeps one steady view
+    const k = this.focus.k * (1 - this.closed) * 0.3;
     const cx = targetX + (this.focus.x - targetX) * k;
     const cy = baseY + (this.focus.y - baseY) * k;
     const cz = 0.2 + (this.focus.z - 0.2) * k;
-    const d = dist * (1 - 0.36 * k);
+    const d = dist * (1 - 0.3 * k);
     this.camera.position.set(
       cx + Math.sin(this.yaw) * Math.cos(angle) * d,
       cy + Math.sin(angle) * d,
       cz + Math.cos(this.yaw) * Math.cos(angle) * d,
     );
     this.camera.lookAt(cx, cy, cz);
+    const vw = this.canvas.clientWidth || window.innerWidth, vh = this.canvas.clientHeight || window.innerHeight;
+    const oy = this.raise * (1 - this.closed) * vh;
+    if (oy > 0.5) this.camera.setViewOffset(vw, vh, 0, oy, vw, vh);
+    else if (this.camera.view?.enabled) this.camera.clearViewOffset();
     this.renderer.render(this.scene, this.camera);
   }
 }

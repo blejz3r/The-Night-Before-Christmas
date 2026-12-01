@@ -49,6 +49,13 @@ export class SpreadLife {
     SNOW ??= dot('rgba(255,255,255,1)');
     STAR ??= starTex();
     world.scene.add(this.group);
+    // pop-ups that 'appear:<id>' later in the verse wait off the page until then (land() brings back
+    // any whose step has already been read)
+    for (const st of set.spread.steps) for (const name of st.actions ?? []) {
+      const [kind, id] = name.split('@')[0].split(':');
+      const p = kind === 'appear' ? set.pieces.get(id) : undefined;
+      if (p) this.fade(p, 0);
+    }
   }
 
   p(id: string): Piece {
@@ -99,8 +106,9 @@ export class SpreadLife {
         p.acts.forEach((a) => gsap.fromTo(a.scale, { x: 0.6, y: 0.6, z: 0.6 }, { x: 1, y: 1, z: 1, duration: 0.6, ease: 'back.out(2.2)' }));
       }
     }
+    // earlier steps are already read: their moments are simply in place. The first step's moments
+    // are cued to their words by the caller (main.ts scheduleMoments), like every later step's
     if (step > 0) for (let k = 0; k <= step; k++) this.run(k, true);
-    else this.run(0, false);
     this.startIdles();
     this.startFx();
   }
@@ -359,6 +367,22 @@ export class SpreadLife {
   private act(name: string, instant: boolean, undo: boolean) {
     const done = <T extends gsap.core.Animation>(a: T) => { if (instant) a.progress(1); return a; };
     const [kind, id] = name.split(':');
+    if (kind === 'appear') {
+      // a pop-up joins the scene on its word: it springs up off the page with a twinkle
+      const p = this.set.pieces.get(id);
+      if (!p) return;
+      for (const a of p.acts) { gsap.killTweensOf(a.scale); gsap.killTweensOf(a.rotation); }
+      if (undo) { this.fade(p, 0, 0.3); return; }
+      if (instant || this.reduced()) { this.fade(p, 1); p.acts.forEach((a) => { a.scale.set(1, 1, 1); a.rotation.x = 0; }); return; }
+      this.fade(p, 1, 0.25);
+      for (const a of p.acts) {
+        gsap.fromTo(a.rotation, { x: -1.2 }, { x: 0, duration: 0.85, ease: 'back.out(1.8)' });
+        gsap.fromTo(a.scale, { x: 0.7, y: 0.7, z: 0.7 }, { x: 1, y: 1, z: 1, duration: 0.7, ease: 'back.out(2)' });
+      }
+      gsap.delayedCall(0.35, () => this.twinkle(p));
+      this.sound.fwip();
+      return;
+    }
     if (id) {
       // generic paper moments: only when the step is first revealed
       if (undo || instant || !this.set.pieces.has(id)) return;

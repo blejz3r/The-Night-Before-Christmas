@@ -132,11 +132,12 @@ export const story: Spread[] = [
       P(4, 'sleigh', 3.0, -0.6, 1.25, { y: 2.1, stick: true, enter: 'flyInRight', idle: 'bob' }),
       P(4, 'tree-left', -5.05, 1.2, 2.3, { idle: 'sway' }),
       P(4, 'tree-right', 5.05, 1.2, 2.2, { idle: 'sway' }),
-      P(4, 'gifts', 2.85, 2.4, 0.62),
+      // a pile of presents waiting in the snow (the gift pile from the hearth spreads)
+      P(4, 'gifts', 2.55, 2.2, 0.78, { src: S(6, 'gifts') }),
     ],
     steps: [
-      { lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
-      { focus: 'sleigh', actions: ['nudge:sleigh'], lines: ['With a little old driver, so lively and quick,', 'I knew in a moment it must be St. Nick.'] },
+      { actions: ['nudge:village'], lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
+      { focus: 'sleigh', actions: ['nudge:sleigh', 'appear:gifts@St.'], lines: ['With a little old driver, so lively and quick,', 'I knew in a moment it must be St. Nick.'] },
       { actions: ['dash:sleigh@whistled,'], lines: ['More rapid than eagles his coursers they came,', 'And he whistled, and shouted, and called them by name;'] },
     ],
   },
@@ -149,10 +150,14 @@ export const story: Spread[] = [
     fx: ['nameTags'],
     pops: [
       P(5, 'moon', 3.9, -2.95, 1.1, { y: 2.9, stick: true }),
+      // the sleeping village down the hill (the houses from spread 4's village, without its painted moon)
+      P(5, 'village', 2.5, -2.3, 2.8, { src: S(4, 'village'), crop: [0.63, 1] }),
       P(5, 'house', -2.15, -0.35, 3.7),
       // Santa, his sleigh and the whole team, landed on the roof (the team picture from spread 4)
       P(5, 'reindeer', -2.05, -0.35, 1.25, { on: 'house', y: 1.65, src: S(4, 'sleigh') }),
-      P(5, 'tree', 4.1, 1.35, 1.45, { idle: 'sway' }),
+      P(5, 'tree', 4.3, 1.35, 1.45, { idle: 'sway' }),
+      // the sleigh's sack of toys, set down in the snow by the porch
+      P(5, 'toys', 1.85, 1.75, 0.72, { src: S(6, 'gifts') }),
     ],
     steps: [
       { lines: ['“Now, Dasher! now, Dancer! now, Prancer and Vixen!', 'On, Comet! on, Cupid! on, Donder and Blitzen!'], actions: ['reindeer-tags'] },
@@ -164,7 +169,7 @@ export const story: Spread[] = [
           'And then, in a twinkling, I heard on the roof',
           'The prancing and pawing of each little hoof.',
         ],
-        actions: ['reindeer-hop@prancing'],
+        actions: ['appear:toys@toys,', 'reindeer-hop@prancing'],
       },
     ],
   },
@@ -195,11 +200,14 @@ export const story: Spread[] = [
     textPosition: 'bottom-left',
     ground: 'hearth',
     pops: [
-      P(7, 'fireplace', 2.9, -1.6, 3.6),
-      P(7, 'santa', 3.45, -1.6, 1.5, { on: 'fireplace', y: 2.5, idle: 'breathe' }),
-      P(7, 'mantel', 2.9, -1.6, 1.5, { on: 'fireplace', y: 1.3 }),
-      P(7, 'tree-left', -4.6, -0.2, 3.0, { idle: 'sway' }),
-      P(7, 'tree-right', -1.95, -0.7, 3.0, { idle: 'sway' }),
+      P(7, 'fireplace', 2.9, -1.1, 3.6),
+      P(7, 'santa', 3.45, -1.1, 1.5, { on: 'fireplace', y: 2.5, idle: 'breathe' }),
+      P(7, 'mantel', 2.9, -1.1, 1.5, { on: 'fireplace', y: 1.3 }),
+      P(7, 'tree-left', -4.7, -0.9, 3.0, { idle: 'sway' }),
+      P(7, 'tree-right', -1.8, -1.3, 3.0, { idle: 'sway' }),
+      // the toys he takes from his pack, and the mouse that wakes to watch him
+      P(7, 'toys', -3.25, 1.2, 1.1, { src: S(6, 'gifts') }),
+      P(7, 'mouse', -1.1, 2.3, 0.46, { src: S(1, 'mouse'), idle: 'breathe' }),
     ],
     steps: [
       {
@@ -209,6 +217,7 @@ export const story: Spread[] = [
           'His droll little mouth was drawn up like a bow,',
           'And the beard on his chin was as white as the snow;',
         ],
+        actions: ['nudge:santa', 'appear:mouse@beard'],
       },
       { focus: 'santa', actions: ['jiggle:santa@shook'],
         lines: [
@@ -225,11 +234,11 @@ export const story: Spread[] = [
           'He spoke not a word, but went straight to his work,',
           'And filled all the stockings; then turned with a jerk,',
         ],
-        actions: ['stockings-fill@filled'],
+        actions: ['appear:toys@work,', 'stockings-fill@filled'],
       },
       { focus: 'fireplace',
         lines: ['And laying his finger aside of his nose,', 'And giving a nod, up the chimney he rose;'],
-        actions: ['santa-rise@up'],
+        actions: ['nudge:mouse@nod,', 'santa-rise@up'],
       },
     ],
   },

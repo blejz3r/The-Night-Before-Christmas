@@ -42,9 +42,20 @@ function layout() {
   if (slip.parentElement !== host) host.appendChild(slip);
   slip.classList.toggle('flow', single());
   // phones: lean in so the pop-ups fill the width (the outer page margins crop a little)
-  world.fit = single() ? 0.8 : 1.1;
-  world.raise = single() ? 0 : 0.085;
-  world.request();
+  world.raise = 0;
+  placeBook(false);
+}
+/**
+ * Desktop: the slip has the left column, so the open book moves right and fits the rest of the width.
+ * At the finale the slip steps aside and the book glides back to the middle of the table.
+ */
+function placeBook(animate: boolean) {
+  const centred = single() || root.classList.contains('finale');
+  const space = centred ? 0 : slip.getBoundingClientRect().right + Math.max(20, innerWidth * 0.015);
+  const to = { fit: single() ? 0.8 : (1.1 * innerWidth) / Math.max(320, innerWidth - space), shiftX: space / 2 };
+  gsap.killTweensOf(world, 'fit,shiftX');
+  if (animate && !reduced()) gsap.to(world, { ...to, duration: 1.6, ease: 'power2.inOut', onUpdate: () => world.request() });
+  else { Object.assign(world, to); world.request(); }
 }
 layout();
 addEventListener('resize', () => layout());
@@ -98,7 +109,7 @@ function hud() {
   const i = state.kind === 'spread' ? state.i : state.kind === 'end' ? story.length : -1;
   stars.forEach((s, k) => { s.classList.toggle('on', k === i); s.classList.toggle('done', k < i); s.setAttribute('aria-current', k === i ? 'page' : 'false'); });
   root.dataset.state = state.kind;
-  if (state.kind !== 'spread') root.classList.remove('finale');
+  if (state.kind !== 'spread' && root.classList.contains('finale')) { root.classList.remove('finale'); placeBook(false); }
 }
 function announce() {
   if (state.kind === 'cover') live.textContent = '’Twas the Night Before Christmas, by Clement Clarke Moore, 1823. A pop-up storybook. Press the right arrow, space, or tap to open.';
@@ -124,7 +135,7 @@ function retire(a: Active | null) {
 }
 function arrive(a: Active, step: number, entrances = true) {
   active = a;
-  root.classList.remove('finale');
+  if (root.classList.contains('finale')) { root.classList.remove('finale'); placeBook(true); }
   a.card.show();
   a.card.setStep(step, true);
   a.life.land(step, entrances);
@@ -327,7 +338,13 @@ audio.addEventListener('timeupdate', () => {
 // the closing words are written on the book itself: the card steps aside (and comes back if you go back)
 addEventListener('book:finale', (e) => {
   if (!active) return;
-  root.classList.toggle('finale', (e as CustomEvent).detail);
+  const on = (e as CustomEvent).detail as boolean;
+  root.classList.toggle('finale', on);
+  placeBook(true);
+  // the camera settles on the last page, where the closing words are written
+  gsap.killTweensOf(world.focus);
+  if (on) gsap.to(world.focus, { x: 3.05, y: 0.75, z: 0.35, k: 0.62, duration: reduced() ? 0 : 2.4, delay: reduced() ? 0 : 0.8, ease: 'power3.inOut' });
+  else focusStep();
 });
 
 // light each word as it is read

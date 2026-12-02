@@ -56,7 +56,18 @@ function loadImage(src: string) {
 }
 
 /** a cutout with a cream die-cut margin, plus a white silhouette for the paper back */
-function dieCut(img: HTMLImageElement, crop?: [number, number]) {
+function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number]) {
+  let img: HTMLImageElement | HTMLCanvasElement = src;
+  if (disc) {
+    // a round paper disc cut from the picture (a full moon)
+    const r = disc[2] * src.width, d = Math.round(r * 2);
+    const c = document.createElement('canvas');
+    c.width = c.height = d;
+    const g = c.getContext('2d')!;
+    g.beginPath(); g.arc(d / 2, d / 2, d / 2 - 1, 0, Math.PI * 2); g.clip();
+    g.drawImage(src, disc[0] * src.width - r, disc[1] * src.height - r, d, d, 0, 0, d, d);
+    img = c;
+  }
   const sx = crop ? Math.round(img.width * crop[0]) : 0;
   const sw = crop ? Math.round(img.width * (crop[1] - crop[0])) : img.width;
   const max = 2048;
@@ -156,7 +167,7 @@ export class SceneSet {
     let layer = 0;
     for (const pop of this.spread.pops) {
       const img = await loadImage(pop.src);
-      const { map, alpha, aspect, padY, sil } = dieCut(img, pop.crop);
+      const { map, alpha, aspect, padY, sil } = dieCut(img, pop.crop, pop.disc);
       const h = pop.h * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
@@ -181,11 +192,27 @@ export class SceneSet {
         return [mf, mb] as const;
       };
 
-      const stickMesh = (x: number) => {
+      // the dowel meets the picture itself, not the clear margin under it: find the column near the middle
+      // where the painted card reaches lowest, and run the dowel up into it (hidden behind the card)
+      const stickMesh = (cardCx: number) => {
+        const ctx = sil.getContext('2d', { willReadFrequently: true })!;
+        const data = ctx.getImageData(0, 0, sil.width, sil.height).data;
+        const gapAt = (col: number) => {
+          for (let row = sil.height - 1; row >= 0; row--) if (data[(row * sil.width + col) * 4] > 128) return sil.height - 1 - row;
+          return sil.height;
+        };
+        let best = { col: Math.round(sil.width / 2), gap: Infinity };
+        for (let u = 0.32; u <= 0.68; u += 0.01) {
+          const col = Math.round(u * (sil.width - 1));
+          const g = gapAt(col) - Math.abs(u - 0.5) * sil.height * 0.08; // prefer the middle when it is close
+          if (g < best.gap) best = { col, gap: g };
+        }
+        const gap = (gapAt(best.col) / sil.height) * h;
+        const top = lift + gap + 0.14, below = 0.09; // into the picture, and down into the page block
         const sm = new THREE.MeshLambertMaterial({ color: '#c9a571' });
         piece.mats.push(sm);
-        const s = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, lift, 6), sm);
-        s.position.set(x, lift / 2, -0.03);
+        const s = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, top + below, 6), sm);
+        s.position.set(cardCx - w / 2 + (best.col / (sil.width - 1)) * w, (top - below) / 2, -0.03);
         s.castShadow = true;
         return s;
       };
@@ -225,7 +252,7 @@ export class SceneSet {
           const [mf, mb] = makeMesh(u0, u1, pw);
           mf.position.y = lift; mb.position.y = lift;
           idle.add(mf, mb);
-          if (pop.stick && lift > 0 && pop.x >= s.a && pop.x <= s.b) idle.add(stickMesh(pop.x - cx));
+          if (pop.stick && lift > 0 && pop.x >= s.a && pop.x <= s.b) idle.add(stickMesh(x0 - cx + w / 2));
           this.sides[String(s.side) as '1' | '-1'].add(hinge);
           const near = s.side === 1 ? 0.03 : -W + 0.03, far = s.side === 1 ? W - 0.03 : -0.03;
           const fit = Math.min(1, (far - near) / pw);
@@ -438,6 +465,8 @@ export class World {
   clock = 0;
   /** move the open book up the screen by this fraction of its height (desktop: room for the reading slip below) */
   raise = 0;
+  /** move the open book right by this many pixels (desktop: the reading slip has the left column) */
+  shiftX = 0;
   private dirty = true;
   private tickers = new Set<(dt: number, t: number) => void>();
 
@@ -744,7 +773,8 @@ export class World {
     this.camera.lookAt(cx, cy, cz);
     const vw = this.canvas.clientWidth || window.innerWidth, vh = this.canvas.clientHeight || window.innerHeight;
     const oy = this.raise * (1 - this.closed) * vh;
-    if (oy > 0.5) this.camera.setViewOffset(vw, vh, 0, oy, vw, vh);
+    const ox = -this.shiftX * (1 - this.closed);
+    if (oy > 0.5 || ox < -0.5) this.camera.setViewOffset(vw, vh, ox, oy, vw, vh);
     else if (this.camera.view?.enabled) this.camera.clearViewOffset();
     this.renderer.render(this.scene, this.camera);
   }

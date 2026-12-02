@@ -283,65 +283,101 @@ export class SpreadLife {
   // ---------------- the last words, written across the book in gold ink
 
   private finale?: THREE.Mesh;
+  /**
+   * The closing words, set on the right-hand page like the last page of a printed book: a small
+   * ornament, the two lines in gold, a rule and "The End". Written in, line by line, as if by a pen.
+   */
   writeFinale(instant: boolean) {
     if (this.finale) return;
     const c = document.createElement('canvas');
-    c.width = 2400; c.height = 760;
+    c.width = 1800; c.height = 1080;
     const g = c.getContext('2d')!;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
+    // the right page is 6.05 wide; leave it a margin all round
+    const W = 5.0, H = (W * c.height) / c.width;
     const plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(10.4, 3.3),
+      new THREE.PlaneGeometry(W, H),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
     );
     plane.rotation.x = -Math.PI / 2;
-    plane.position.set(0, 0.03, 0.55);
+    plane.position.set(3.05, 0.012, 0.75);
     plane.renderOrder = 2;
     this.group.add(plane);
     this.finale = plane;
 
+    const cx = c.width / 2;
     const lines = [
-      { text: 'Happy Christmas to all,', font: 'italic 600 205px "Cormorant Garamond", Georgia, serif', y: 250 },
-      { text: 'and to all a good-night!', font: 'italic 600 205px "Cormorant Garamond", Georgia, serif', y: 560 },
+      { text: 'Happy Christmas to all,', y: 430 },
+      { text: 'and to all a good-night!', y: 610 },
     ];
-    const ink = g.createLinearGradient(0, 0, c.width, 0);
-    [['#8b5a14', 0], ['#e9c25e', 0.2], ['#fff1b8', 0.42], ['#c98f2a', 0.62], ['#f3d27a', 0.82], ['#9a6a1e', 1]]
+    const ink = g.createLinearGradient(0, 300, 0, 700);
+    [['#9a6418', 0], ['#e6bd5a', 0.35], ['#fbe7a6', 0.5], ['#d29a35', 0.66], ['#8f5c16', 1]]
       .forEach(([col, t]) => ink.addColorStop(t as number, col as string));
+    const star = (x: number, y: number, r: number) => {
+      g.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.42 : r;
+        g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+      }
+      g.closePath(); g.fill();
+    };
+    const rule = (y: number, half: number, gapHalf = 0) => {
+      g.fillStyle = 'rgba(150,100,30,.75)';
+      g.fillRect(cx - half, y - 1.5, half - gapHalf, 3);
+      g.fillRect(cx + gapHalf, y - 1.5, half - gapHalf, 3);
+    };
     const draw = (p: number) => {
       g.clearRect(0, 0, c.width, c.height);
+      // head ornament: a star between two short rules
+      const head = Math.min(1, p * 4);
+      g.globalAlpha = head;
+      rule(250, 210, 52);
+      g.fillStyle = ink; star(cx, 250, 34);
+      g.globalAlpha = 1;
       lines.forEach((ln, i) => {
         // each line is "written" left to right, the second after the first
-        const lp = Math.max(0, Math.min(1, p * 2 - i));
+        const lp = Math.max(0, Math.min(1, (p - 0.1) * 2.6 - i));
         if (lp <= 0) return;
         g.save();
-        g.font = ln.font; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.font = 'italic 600 156px "Cormorant Garamond", Georgia, serif';
+        g.textAlign = 'center'; g.textBaseline = 'alphabetic';
         const w = g.measureText(ln.text).width;
-        const x0 = c.width / 2 - w / 2 - 20;
+        const x0 = cx - w / 2 - 20;
         g.beginPath(); g.rect(x0, 0, (w + 40) * lp, c.height); g.clip();
-        g.shadowColor = 'rgba(60,25,0,.55)'; g.shadowBlur = 10; g.shadowOffsetY = 6;
-        g.lineWidth = 9; g.strokeStyle = 'rgba(90,45,5,.55)';
-        g.strokeText(ln.text, c.width / 2, ln.y);
-        g.shadowColor = 'transparent';
-        g.fillStyle = ink;
-        g.fillText(ln.text, c.width / 2, ln.y);
-        // the nib: a little glow where the ink is still wet
+        // pressed into the paper: a faint dark rim below, a light edge above
+        g.fillStyle = 'rgba(90,50,10,.35)'; g.fillText(ln.text, cx + 1.5, ln.y + 3);
+        g.fillStyle = 'rgba(255,248,225,.55)'; g.fillText(ln.text, cx - 1, ln.y - 1.5);
+        g.fillStyle = ink; g.fillText(ln.text, cx, ln.y);
         if (lp < 1) {
           const nx = x0 + (w + 40) * lp;
-          const r = g.createRadialGradient(nx, ln.y, 0, nx, ln.y, 90);
-          r.addColorStop(0, 'rgba(255,236,170,.9)'); r.addColorStop(1, 'rgba(255,236,170,0)');
-          g.fillStyle = r; g.fillRect(nx - 90, ln.y - 90, 180, 180);
+          const r = g.createRadialGradient(nx, ln.y - 40, 0, nx, ln.y - 40, 80);
+          r.addColorStop(0, 'rgba(255,236,170,.85)'); r.addColorStop(1, 'rgba(255,236,170,0)');
+          g.fillStyle = r; g.fillRect(nx - 80, ln.y - 120, 160, 160);
         }
         g.restore();
       });
+      // the rule and "The End" settle in last
+      const tail = Math.max(0, Math.min(1, (p - 0.86) / 0.14));
+      if (tail > 0) {
+        g.globalAlpha = tail;
+        rule(735, 150);
+        g.font = '600 46px "Cormorant Garamond", Georgia, serif';
+        g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+        g.fillStyle = 'rgba(120,52,30,.85)';
+        (g as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '14px';
+        g.fillText('THE END', cx + 7, 830);
+        g.globalAlpha = 1;
+      }
       tex.needsUpdate = true;
     };
-    // clear the stage for the handwriting: the front pop-ups bow out, the verse card steps aside
+    // clear the stage for the closing words: the front pop-ups bow out, the verse slip steps aside
     for (const id of ['tree', 'border-bottom']) { const p = this.set.pieces.get(id); if (p) this.fade(p, 0, instant ? 0 : 0.9); }
     window.dispatchEvent(new CustomEvent('book:finale', { detail: true }));
     if (instant || this.reduced()) { draw(1); return; }
     const o = { p: 0 };
-    gsap.to(o, { p: 1, duration: 4.2, ease: 'power1.inOut', onUpdate: () => draw(o.p) });
+    gsap.to(o, { p: 1, duration: 5, ease: 'power1.inOut', onUpdate: () => draw(o.p) });
     this.sound.bells(4);
   }
 

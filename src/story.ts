@@ -28,6 +28,8 @@ export interface Pop {
   on?: string;
   /** use only part of the picture, as fractions of its width (a wide row split into two cards) */
   crop?: [number, number];
+  /** cut a round disc out of the picture: centre x (of width), centre y (of height), radius (of width) */
+  disc?: [number, number, number];
   enter?: Enter;
   idle?: Idle;
 }
@@ -250,7 +252,8 @@ export const story: Spread[] = [
     ground: 'snowNight',
     fx: ['sparkleTrail'],
     pops: [
-      P(8, 'moon', 2.3, -2.7, 1.6, { y: 2.0, stick: true }),
+      // the full moon, cut as a paper disc from the village picture (the old crop lost its top edge)
+      P(8, 'moon', 2.3, -2.7, 1.6, { y: 2.0, stick: true, src: S(4, 'village'), disc: [0.4995, 0.2735, 0.1425] }),
       P(8, 'sleigh', -3.0, -1.0, 1.6, { y: 2.05, stick: true, idle: 'bob' }),
       P(8, 'tree', 3.4, 0.9, 1.6, { idle: 'sway' }),
       P(8, 'border-bottom', -3.1, 2.6, 0.62),

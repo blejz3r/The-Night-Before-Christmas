@@ -22,18 +22,12 @@ export class Backdrop {
   constructor(private world: World, host: HTMLElement) {
     this.group.name = 'backdrop';
     world.scene.add(this.group);
-    // the room far behind: a photograph seen past the end of the table, softly out of focus
-    const back = document.createElement('div');
-    back.className = 'room-back';
-    back.setAttribute('aria-hidden', 'true');
-    back.style.backgroundImage = "url('room/room-bokeh.webp')";
-    host.insertBefore(back, host.querySelector('#world'));
     // a soft vignette and a whisper of grain over everything (pointer-transparent, under the HUD)
     const vignette = document.createElement('div');
     vignette.className = 'room-vignette';
     vignette.setAttribute('aria-hidden', 'true');
     host.insertBefore(vignette, host.querySelector('.endui'));
-    this.layers.push(back, vignette);
+    this.layers.push(vignette);
     document.documentElement.classList.add('has-room');
     void this.table();
     void this.objects();
@@ -49,39 +43,81 @@ export class Backdrop {
 
   // ---------------------------------------------------------------- the table
 
+  /** where the room photograph stands (tuned so its tabletop continues ours) */
+  readonly back = { x: 1, y: -7.5, z: -27, w: 78, tilt: -0.4 };
+  private backMesh?: THREE.Mesh;
+
   private async table() {
-    const img = await load('room/walnut.webp').catch(() => null);
-    if (!img) return;
-    const map = new THREE.Texture(img);
+    const [wood, room] = await Promise.all([
+      load('room/walnut.webp').catch(() => null),
+      load('room/table-room.webp').catch(() => null),
+    ]);
+    // the room: a photograph of a wooden table running into a softly lit Christmas room, standing in
+    // the scene behind our table and angled to the camera, so table and room move together as one place
+    if (room) {
+      const t = new THREE.Texture(room);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      t.needsUpdate = true;
+      const h = (this.back.w * room.height) / room.width;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(this.back.w, h), new THREE.MeshBasicMaterial({ map: t, color: '#c9b9a8', fog: false }));
+      m.renderOrder = -5;
+      this.backMesh = m;
+      this.placeBack();
+      this.group.add(m);
+    }
+    if (!wood) return;
+    const map = new THREE.Texture(wood);
     map.colorSpace = THREE.SRGBColorSpace;
     map.wrapS = map.wrapT = THREE.MirroredRepeatWrapping; // the photograph tiles without a seam
     map.anisotropy = 8;
-    map.repeat.set(1 / 15, 1 / 8.4); // the top's uvs are in book units: one photograph per 15 x 8.4
+    map.rotation = Math.PI / 2; // the boards run away from us, like the photograph's
+    map.repeat.set(1 / 15, 1 / 8.4);
     map.needsUpdate = true;
-    // a solid walnut table with rounded corners and a thick edge, its top just under the book
-    const T = { x0: -17, x1: 19, z0: -12, z1: 7.6, r: 1.1, depth: 1.1 };
-    const shape = new THREE.Shape();
-    const { x0, x1, z0, z1, r } = T;
-    // drawn in x / -z so that, rotated flat, the shape lies the right way round
-    shape.moveTo(x0 + r, -z1);
-    shape.lineTo(x1 - r, -z1); shape.quadraticCurveTo(x1, -z1, x1, -z1 + r);
-    shape.lineTo(x1, -z0 - r); shape.quadraticCurveTo(x1, -z0, x1 - r, -z0);
-    shape.lineTo(x0 + r, -z0); shape.quadraticCurveTo(x0, -z0, x0, -z0 - r);
-    shape.lineTo(x0, -z1 + r); shape.quadraticCurveTo(x0, -z1, x0 + r, -z1);
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: T.depth, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.12, bevelSegments: 4, curveSegments: 16 });
-    geo.rotateX(-Math.PI / 2); // extrusion now runs up the y axis
-    geo.translate(0, TABLE - T.depth - 0.12, 0);
-    const top = new THREE.Mesh(geo, [
-      new THREE.MeshLambertMaterial({ map, color: '#e2c7b0' }), // the top and bottom faces
-      new THREE.MeshLambertMaterial({ color: '#3a2416' }),       // the edge all round
-    ]);
-    top.receiveShadow = false; // the book's own contact shadow lies on it already
+    // our tabletop: solid around the book, thinning away toward the back so it melts into the
+    // photograph's tabletop (and never shows an edge)
+    const W = 80, D = 44, Z = -6; // from z = 16 (front) to z = -28 (back)
+    const a = document.createElement('canvas');
+    a.width = 256; a.height = 512;
+    const ag = a.getContext('2d')!;
+    const zAt = (z: number) => (1 - (z - (Z - D / 2)) / D) * a.height; // canvas y for a table z
+    const fade = ag.createLinearGradient(0, zAt(-6), 0, zAt(-17));
+    fade.addColorStop(0, '#fff'); fade.addColorStop(1, '#000');
+    ag.fillStyle = '#000'; ag.fillRect(0, 0, 256, 512);
+    ag.fillStyle = fade; ag.fillRect(0, zAt(-17), 256, zAt(-6) - zAt(-17));
+    ag.fillStyle = '#fff'; ag.fillRect(0, zAt(-6), 256, 512 - zAt(-6));
+    const alpha = new THREE.CanvasTexture(a);
+    const geo = new THREE.PlaneGeometry(W, D);
+    // world-scaled uvs so the wood keeps its size whatever the plane's size
+    const uv = geo.attributes.uv as THREE.BufferAttribute, pos = geo.attributes.position as THREE.BufferAttribute;
+    const uv2 = new Float32Array(uv.count * 2);
+    for (let k = 0; k < uv.count; k++) { uv2[k * 2] = pos.getX(k); uv2[k * 2 + 1] = pos.getY(k); }
+    geo.setAttribute('uv1', new THREE.BufferAttribute(uv2, 2));
+    map.channel = 1;
+    const top = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, alphaMap: alpha, transparent: true, depthWrite: false, color: '#ffd9b8' }));
+    top.rotation.x = -Math.PI / 2;
+    top.position.set(0, TABLE, Z);
+    top.renderOrder = -3;
     this.group.add(top);
     // the warm pool of light the book lies in
     const pool = flatGlow(30, 22, 'rgba(255,190,110,.22)', 'rgba(255,170,90,0)', THREE.AdditiveBlending);
     pool.position.set(1.5, TABLE + 0.002, -1.2);
     pool.renderOrder = -2;
     this.group.add(pool);
+    this.world.request();
+  }
+
+  /** stand the room photograph (also used to tune it) */
+  placeBack() {
+    const m = this.backMesh;
+    if (!m) return;
+    m.position.set(this.back.x, this.back.y, this.back.z);
+    m.rotation.set(this.back.tilt, 0, 0);
+    const img = (m.material as THREE.MeshBasicMaterial).map!.image as HTMLImageElement;
+    const h = (this.back.w * img.height) / img.width;
+    m.scale.set(1, 1, 1);
+    m.geometry.dispose();
+    m.geometry = new THREE.PlaneGeometry(this.back.w, h);
     this.world.request();
   }
 

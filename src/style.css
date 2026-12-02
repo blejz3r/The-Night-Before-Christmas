@@ -47,13 +47,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 #world { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 #world.over-pop { cursor: pointer; }
-/* the room beyond the table (backdrop.ts): a photograph, out of focus, seen past the table's far end */
-.room-back {
-  position: absolute; left: -3%; right: -3%; top: -4%; height: 62%; pointer-events: none;
-  background-position: center 60%; background-size: cover; background-repeat: no-repeat;
-  filter: blur(3px) brightness(.6) saturate(1.05);
-  -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 100%); mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
-}
 html.has-room .table { background: #120b06; }
 /* the room's vignette and grain (backdrop.ts): over the table, under the verse slip and the controls */
 .room-vignette {

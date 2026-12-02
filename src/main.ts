@@ -37,7 +37,7 @@ const single = () => mqPhone.matches;
 const world = new World($('world') as unknown as HTMLCanvasElement);
 world.drift = !reducedFlag;
 // the room around the book (a component of its own: ?room=0 leaves the book on the plain table)
-if (new URLSearchParams(location.search).get('room') !== '0') new Backdrop(world, root);
+const room = new URLSearchParams(location.search).get('room') !== '0' ? new Backdrop(world, root) : null;
 function layout() {
   root.classList.toggle('single', single());
   // the reading slip stays in one place: under the book on desktop, under the diorama on phones
@@ -597,8 +597,8 @@ $('btn-sound').addEventListener('click', toggleSound);
 let tx = 0, ty = 0;
 world.onTick((dt) => {
   if (reduced()) return;
-  world.yaw += (lookYaw + tx * 0.09 - world.yaw) * Math.min(1, dt * 3);
-  world.pitch += (lookPitch - ty * 0.05 - world.pitch) * Math.min(1, dt * 3);
+  world.yaw += (lookYaw + tx * 0.045 - world.yaw) * Math.min(1, dt * 3);
+  world.pitch += (lookPitch - ty * 0.025 - world.pitch) * Math.min(1, dt * 3);
 });
 let idleT = 0;
 addEventListener('pointermove', (e) => {
@@ -658,7 +658,7 @@ async function skipTo(i: number, step: number) {
 }
 if (import.meta.env.DEV) {
   (window as unknown as { __book: unknown }).__book = {
-    next, prev, home, skipTo, gsap, audio, world,
+    next, prev, home, skipTo, gsap, audio, world, room,
     setReduced: (v: boolean) => { reducedFlag = v; },
     get state() { return state; },
   };

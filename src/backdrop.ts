@@ -89,7 +89,12 @@ export class Backdrop {
 
   /** load a model, scaled so it stands `height` tall with its base on the table */
   private async model(url: string, height: number, env: THREE.Texture, look: { env?: number; tint?: number; lie?: number } = {}) {
-    const gltf = await new GLTFLoader().loadAsync(url);
+    // models are kept as JSON wrapping the binary glTF (the hosts we publish to serve .json, not .glb)
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`could not load ${url}`);
+    const { glb } = (await res.json()) as { glb: string };
+    const bytes = Uint8Array.from(atob(glb), (ch) => ch.charCodeAt(0));
+    const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
     const root = gltf.scene;
     const box = new THREE.Box3().setFromObject(root);
     const size = box.getSize(new THREE.Vector3());
@@ -140,12 +145,12 @@ export class Backdrop {
       this.world.request();
       return m;
     };
-    const candle = await place('room/models/candle.glb', 2.5, 7.6, -7.6, -0.5);
+    const candle = await place('room/models/candle.glb.json', 2.5, 7.6, -7.6, -0.5);
     if (candle) this.flame(candle.holder, candle.size.y);
     // (an ornament's height includes its hanging loop, about half again the ball)
-    await place('room/models/ornament.glb', 2.3, -9.0, 2.8, 0.5, { lie: 1.45 });
-    await place('room/models/ornament.glb', 1.7, -7.0, 4.6, 2.3, { lie: 1.5 });
-    await place('room/models/pinecones.glb', 1.15, -10.6, -2.2, 0.4, { env: 0.2, tint: 0.62 });
+    await place('room/models/ornament.glb.json', 2.3, -9.0, 2.8, 0.5, { lie: 1.45 });
+    await place('room/models/ornament.glb.json', 1.7, -7.0, 4.6, 2.3, { lie: 1.5 });
+    await place('room/models/pinecones.glb.json', 1.15, -10.6, -2.2, 0.4, { env: 0.2, tint: 0.62 });
   }
 
   /** a living flame on the candle, and the warm light it throws on the table and the book's edge */

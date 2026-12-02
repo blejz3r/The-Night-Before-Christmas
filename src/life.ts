@@ -45,16 +45,37 @@ export class SpreadLife {
   private particleStop?: () => void;
   private group = new THREE.Group();
 
-  constructor(private world: World, readonly set: SceneSet, private sound: Sound, private reduced: () => boolean) {
+  /** the steps whose moments were put in place when the page was set up (before it turned in) */
+  private preset = 0;
+
+  constructor(private world: World, readonly set: SceneSet, private sound: Sound, private reduced: () => boolean, step = 0) {
     SNOW ??= dot('rgba(255,255,255,1)');
     STAR ??= starTex();
     world.scene.add(this.group);
-    // pop-ups that 'appear:<id>' later in the verse wait off the page until then (land() brings back
-    // any whose step has already been read)
+    // a page always opens as it first was: a spread is built once and kept, so undo whatever an earlier
+    // visit left behind (Santa gone up the chimney, the sleigh flown away, the name tags out)
+    for (const p of set.pieces.values()) {
+      for (const a of p.acts) {
+        gsap.killTweensOf(a.position); gsap.killTweensOf(a.scale); gsap.killTweensOf(a.rotation);
+        a.position.set(0, 0, 0); a.scale.set(1, 1, 1); a.rotation.set(0, 0, 0);
+        a.visible = true;
+      }
+      for (const m of p.mats) { gsap.killTweensOf(m); m.opacity = 1; m.transparent = false; m.depthWrite = true; }
+    }
+    for (const t of set.tags) { gsap.killTweensOf(t.scale); t.scale.setScalar(0.001); }
+    // pop-ups that 'appear:' or 'drop:' later in the verse wait off the page until their word
     for (const st of set.spread.steps) for (const name of st.actions ?? []) {
       const [kind, id] = name.split('@')[0].split(':');
-      const p = kind === 'appear' ? set.pieces.get(id) : undefined;
+      const p = kind === 'appear' || kind === 'drop' ? set.pieces.get(id) : undefined;
       if (p) this.fade(p, 0);
+    }
+    // landing on a later step (turning back): its earlier moments are already done, so the page turns
+    // in looking as it should rather than changing after it lands. The closing words wait for land().
+    if (step > 0) {
+      for (let k = 0; k <= step; k++) for (const name of set.spread.steps[k]?.actions ?? []) {
+        if (!name.startsWith('finale-script')) this.fire(name, true);
+      }
+      this.preset = step;
     }
   }
 
@@ -108,7 +129,11 @@ export class SpreadLife {
     }
     // earlier steps are already read: their moments are simply in place. The first step's moments
     // are cued to their words by the caller (main.ts scheduleMoments), like every later step's
-    if (step > 0) for (let k = 0; k <= step; k++) this.run(k, true);
+    if (step > 0) {
+      for (let k = 0; k <= step; k++) for (const name of this.set.spread.steps[k]?.actions ?? []) {
+        if (this.preset < step || name.startsWith('finale-script')) this.fire(name, true);
+      }
+    }
     this.startIdles();
     this.startFx();
   }
@@ -446,6 +471,35 @@ export class SpreadLife {
       this.sparkAt(at, 10);
       this.sound.bells(1);
       window.dispatchEvent(new CustomEvent('book:look', { detail: { x: at.x, y: at.y, z: at.z, last: Number(id) === this.set.tags.length - 1 } }));
+      return;
+    }
+    if (kind === 'drop') {
+      // down the chimney he comes with a bound: out of nowhere, dropping in with a puff of soot
+      const p = this.set.pieces.get(id);
+      if (!p) return;
+      for (const a of p.acts) gsap.killTweensOf(a.position);
+      if (undo) { this.fade(p, 0, 0.25); return; }
+      if (instant || this.reduced()) { this.fade(p, 1); p.acts.forEach((a) => a.position.set(0, 0, 0)); return; }
+      this.fade(p, 1, 0.12);
+      p.acts.forEach((a) => gsap.fromTo(a.position, { y: 2.6 }, { y: 0, duration: 0.8, ease: 'bounce.out' }));
+      gsap.delayedCall(0.38, () => { this.soot(p); this.sound.thump(); });
+      return;
+    }
+    if (kind === 'giggle') {
+      // someone laughs in spite of himself: a few quick shaking hops
+      const p = this.set.pieces.get(id);
+      if (!p || undo || instant || this.reduced()) return;
+      for (const a of p.acts) {
+        gsap.killTweensOf(a.position); gsap.killTweensOf(a.rotation); gsap.killTweensOf(a.scale);
+        const tl = gsap.timeline();
+        for (let i = 0; i < 4; i++) {
+          tl.to(a.position, { y: 0.16, duration: 0.13, ease: 'power2.out' }).to(a.position, { y: 0, duration: 0.17, ease: 'power2.in' });
+        }
+        gsap.timeline().to(a.rotation, { z: 0.09, duration: 0.15, ease: 'sine.inOut', yoyo: true, repeat: 7 }).to(a.rotation, { z: 0, duration: 0.2 });
+        gsap.fromTo(a.scale, { x: 1.06, y: 0.94 }, { x: 1, y: 1, duration: 1.2, ease: 'elastic.out(1.1,0.3)' });
+      }
+      this.twinkle(p);
+      this.sound.fwip();
       return;
     }
     if (kind === 'appear') {

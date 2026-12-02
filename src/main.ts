@@ -121,9 +121,9 @@ function announce() {
   }
 }
 
-async function activate(i: number, prime = true): Promise<Active> {
+async function activate(i: number, prime = true, step = 0): Promise<Active> {
   const set = await world.prepare(i);
-  const life = new SpreadLife(world, set, sound, reduced);
+  const life = new SpreadLife(world, set, sound, reduced, step);
   const card = new VerseCard(story[i], reduced, WORD_TIMES.slice(stepOffsets[i], stepOffsets[i] + story[i].steps.length));
   card.mount(slipText);
   if (prime) life.prime();
@@ -146,7 +146,7 @@ function arrive(a: Active, step: number, entrances = true) {
 }
 
 async function openOnto(i: number, step: number, edge: 'front' | 'back') {
-  const a = await activate(i);
+  const a = await activate(i, true, step);
   world.edge = edge;
   world.pos = i;
   world.closed = 1;
@@ -168,7 +168,7 @@ async function openFirst() {
 async function changeSpread(dir: 1 | -1) {
   if (state.kind !== 'spread' || !active) return;
   const A = active, to = state.i + dir;
-  const B = await activate(to);
+  const B = await activate(to, true, dir === 1 ? 0 : story[to].steps.length - 1);
   clearCues();
   await unfocus();
   A.life.leave();
@@ -223,31 +223,55 @@ async function toCover() {
 
 // ---------------------------------------------------------------- moments held until their word is read
 
-let cueCalls: { call: gsap.core.Tween; run: () => void }[] = [];
+/**
+ * Moments held for their word. Each knows the word's time in the narration. While the narration plays
+ * they fire on the narrator's clock; otherwise they follow the same timing from the start of the step,
+ * so a name is called out when it would be read aloud either way.
+ */
+interface Cue { a: Active; name: string; at: number; fired: boolean; call?: gsap.core.Tween }
+let cues: Cue[] = [];
 /** drop the moments still waiting for their word; with `flush` they happen at once instead (the reader moved on) */
 function clearCues(flush = false) {
-  cueCalls.forEach((c) => { c.call.kill(); if (flush) c.run(); });
-  cueCalls = [];
+  for (const c of cues) {
+    c.call?.kill();
+    if (flush && !c.fired && active === c.a) { c.fired = true; c.a.life.fire(c.name, true); }
+  }
+  cues = [];
 }
 const letters = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
-/** fire a step's moments; any 'name@word' waits for that word (from the narration, or a reading pace) */
+const lastWordEnd = (g: number) => {
+  const st = WORD_TIMES[g]; const ln = st?.[st.length - 1]; return ln?.[ln.length - 1]?.[1];
+};
+const firstWordStart = (g: number) => WORD_TIMES[g]?.[0]?.[0]?.[0];
+function fireCue(c: Cue) {
+  if (c.fired) return;
+  c.fired = true;
+  c.call?.kill();
+  if (active === c.a) c.a.life.fire(c.name, false);
+}
+/** fire a step's moments; 'name@word' waits for that word ('name@word#2' for its second time in the step) */
 function scheduleMoments(a: Active, i: number, step: number) {
   clearCues(true);
+  const g = stepOffsets[i] + step;
   const st = story[i].steps[step];
   const words = st.lines.flatMap((ln, li) => ln.split(' ').map((w, wi) => ({ w, li, wi })));
+  const t0 = firstWordStart(g) ?? stepTime(g);
   for (const name of st.actions ?? []) {
-    const cue = name.split('@')[1];
-    let delay = 0;
-    if (cue && !reduced()) {
-      const k = words.findIndex((x) => letters(x.w) === letters(cue));
-      if (k >= 0) {
-        const t = WORD_TIMES[stepOffsets[i] + step]?.[words[k].li]?.[words[k].wi];
-        if (narrating && !audio.paused && t) delay = Math.max(0, t[0] - audio.currentTime);
-        else delay = 0.5 + k * 0.32;
-      }
+    const [, cueRaw] = name.split('@');
+    let at = -Infinity;
+    if (cueRaw && !reduced()) {
+      const [cue, nth] = cueRaw.split('#');
+      let seen = 0;
+      const k = words.findIndex((x) => letters(x.w) === letters(cue) && ++seen === Number(nth || 1));
+      if (k >= 0) at = WORD_TIMES[g]?.[words[k].li]?.[words[k].wi]?.[0] ?? t0 + 0.5 + k * 0.4;
     }
-    if (delay < 0.05) a.life.fire(name, false);
-    else cueCalls.push({ call: gsap.delayedCall(delay, () => { if (active === a) a.life.fire(name, false); }), run: () => { if (active === a) a.life.fire(name, true); } });
+    const c: Cue = { a, name, at, fired: false };
+    if (at === -Infinity) { fireCue(c); continue; }
+    // not narrating: the same timing, counted from now (the lines ink in as the step begins)
+    // narrating: the narrator's clock fires it (see the tick below); a late timer is only a safety net
+    const delay = Math.max(0, at - t0) + 0.35 + (narrating ? 1.2 : 0);
+    c.call = gsap.delayedCall(delay, () => fireCue(c));
+    cues.push(c);
   }
 }
 
@@ -326,13 +350,24 @@ function setNarrating(on: boolean) {
 function syncNarration() {
   if (!narrating) return;
   if (state.kind !== 'spread') { if (state.kind === 'end') setNarrating(false); return; }
-  const g = globalStep(), t0 = stepTime(g), t1 = stepTime(g + 1), t = audio.currentTime;
-  if (t < t0 - 0.4 || t > t1) audio.currentTime = t0;
+  const g = globalStep(), t1 = stepTime(g + 1), t = audio.currentTime;
+  // start just before the step's first word, skipping the silence between pages
+  const start = Math.max(stepTime(g), (firstWordStart(g) ?? stepTime(g)) - 0.12);
+  // (within a page the pause between stanzas is the reader's own, so it is kept)
+  if ((state.step === 0 && t < start - 0.05) || t < stepTime(g) - 0.4 || t > t1) audio.currentTime = start;
   void audio.play().catch(() => setNarrating(false));
 }
-audio.addEventListener('timeupdate', () => {
-  if (!narrating || busy || queue.length || state.kind !== 'spread') return;
-  if (audio.currentTime < stepTime(globalStep() + 1)) return;
+// the narrator's clock, every frame: cued moments fire on their words, and the step moves on when its
+// last word has been said. At the end of a page the reading stops right after that word (no trailing
+// breath that sounds like more is coming) and picks up again on the next page.
+world.onTick(() => {
+  if (!narrating || audio.paused || state.kind !== 'spread') return;
+  const t = audio.currentTime;
+  for (const c of cues) if (!c.fired && t >= c.at - 0.03) fireCue(c);
+  if (busy || queue.length) return;
+  const g = globalStep();
+  const end = (lastWordEnd(g) ?? stepTime(g + 1) - 0.3) + 0.18;
+  if (t < Math.min(end, stepTime(g + 1))) return;
   if (state.step === story[state.i].steps.length - 1) audio.pause();
   next();
 });
@@ -459,7 +494,7 @@ async function settle(target: number) {
     focusStep();
     return;
   }
-  const B = await activate(target, false);
+  const B = await activate(target, false, target > from ? 0 : story[target].steps.length - 1);
   state = { kind: 'spread', i: target, step: target > from ? 0 : story[target].steps.length - 1 };
   hud();
   sound.rustle();

@@ -111,7 +111,7 @@ function despeckle(src: HTMLImageElement | HTMLCanvasElement) {
   return full;
 }
 
-function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean = false) {
+function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean = false, trim = false) {
   let img: HTMLImageElement | HTMLCanvasElement = clean ? despeckle(src) : src;
   if (disc) {
     // a round paper disc cut from the picture (a full moon)
@@ -125,16 +125,32 @@ function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, 
   }
   const sx = crop ? Math.round(img.width * crop[0]) : 0;
   const sw = crop ? Math.round(img.width * (crop[1] - crop[0])) : img.width;
+  // a card that stands on the page is cut off just below its lowest painted pixel, so its feet touch the
+  // paper (a row of trees cut in half can leave a band of clear sky under the trees on one side)
+  let srcH = img.height;
+  if (trim) {
+    const q = Math.min(1, 384 / Math.max(sw, img.height));
+    const tw = Math.max(1, Math.round(sw * q)), th = Math.max(1, Math.round(img.height * q));
+    const probe = document.createElement('canvas');
+    probe.width = tw; probe.height = th;
+    const pg = probe.getContext('2d', { willReadFrequently: true })!;
+    pg.drawImage(img, sx, 0, sw, img.height, 0, 0, tw, th);
+    const d = pg.getImageData(0, 0, tw, th).data;
+    let low = th - 1;
+    search: for (; low > 0; low--) for (let x = 0; x < tw; x++) if (d[(low * tw + x) * 4 + 3] > 96) break search;
+    srcH = Math.min(img.height, Math.ceil(((low + 2) / th) * img.height));
+  }
+  const keep = srcH / img.height;
   const max = 2048;
-  const k = Math.min(1, max / Math.max(sw, img.height));
-  const iw = Math.round(sw * k), ih = Math.round(img.height * k);
+  const k = Math.min(1, max / Math.max(sw, srcH));
+  const iw = Math.round(sw * k), ih = Math.round(srcH * k);
   const border = Math.max(3, Math.round(Math.max(iw, ih) * 0.008));
   const pad = border + 2;
   const cw = iw + pad * 2, ch = ih + pad * 2;
   const tint = document.createElement('canvas');
   tint.width = cw; tint.height = ch;
   const t = tint.getContext('2d')!;
-  t.drawImage(img, sx, 0, sw, img.height, pad, pad, iw, ih);
+  t.drawImage(img, sx, 0, sw, srcH, pad, pad, iw, ih);
   t.globalCompositeOperation = 'source-in';
   t.fillStyle = '#f4ead3';
   t.fillRect(0, 0, cw, ch);
@@ -143,7 +159,7 @@ function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, 
   front.width = cw; front.height = ch;
   const f = front.getContext('2d')!;
   for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) f.drawImage(tint, Math.cos(a) * border, Math.sin(a) * border);
-  f.drawImage(img, sx, 0, sw, img.height, pad, pad, iw, ih);
+  f.drawImage(img, sx, 0, sw, srcH, pad, pad, iw, ih);
 
   const sil = document.createElement('canvas');
   sil.width = cw; sil.height = ch;
@@ -161,7 +177,7 @@ function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, 
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
   const alpha = new THREE.CanvasTexture(sil);
-  return { map, alpha, aspect: cw / ch, padY: pad / ch, sil };
+  return { map, alpha, aspect: cw / ch, padY: pad / ch, sil, keep };
 }
 
 function canvasTex(c: HTMLCanvasElement) {
@@ -225,8 +241,9 @@ export class SceneSet {
     for (const [pi, pop] of this.spread.pops.entries()) {
       const img = imgs[pi];
       if (!img) continue; // still missing after the retries: leave this one card out, keep the spread
-      const { map, alpha, aspect, padY, sil } = dieCut(img, pop.crop, pop.disc, pop.despeck);
-      const h = pop.h * (1 + 2 * padY);
+      const standing = !pop.stick && !pop.on && !pop.y && !pop.disc;
+      const { map, alpha, aspect, padY, sil, keep } = dieCut(img, pop.crop, pop.disc, pop.despeck, standing);
+      const h = pop.h * keep * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
       const piece: Piece = { pop, w, h, parts: [], acts: [], idles: [], mats: [], marker: new THREE.Object3D() };

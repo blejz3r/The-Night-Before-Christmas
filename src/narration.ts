@@ -4,8 +4,7 @@
  *
  * `steps` are start times (seconds) for every verse step in story order, found by aligning a
  * speech-to-text word timing pass against the poem. Re-time them here if you swap the recording.
- * Note: this reading includes the pipe couplet, which the book's text leaves out (it plays during
- * the first stanza of spread 7).
+ * The book's text follows this reading line for line (including the hurricane and pipe couplets).
  */
 export const NARRATION = {
   src: 'audio/narration.mp3',

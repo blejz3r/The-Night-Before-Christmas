@@ -175,7 +175,14 @@ export const story: Spread[] = [
         // the team's name tags go up, then each one is called out as its name is read
         actions: ['reindeer-tags', 'tag:0@Dasher!', 'tag:1@Dancer!', 'tag:2@Prancer', 'tag:3@Vixen!',
           'tag:4@Comet!', 'tag:5@Cupid!', 'tag:6@Donder', 'tag:7@Blitzen!'] },
-      { focus: 'house', actions: ['nudge:reindeer'], lines: ['To the top of the porch! to the top of the wall!', 'Now dash away! dash away! dash away all!”'] },
+      { focus: 'house', actions: ['nudge:reindeer'],
+        lines: [
+          'To the top of the porch! to the top of the wall!',
+          'Now dash away! dash away! dash away all!”',
+          'As dry leaves that before the wild hurricane fly,',
+          'When they meet with an obstacle, mount to the sky;',
+        ],
+      },
       { focus: 'reindeer',
         lines: [
           'So up to the house-top the coursers they flew,',
@@ -196,13 +203,13 @@ export const story: Spread[] = [
     fx: ['soot'],
     pops: [
       P(6, 'fireplace', -2.4, -1.65, 3.5, { despeck: true }),
-      P(6, 'santa', -2.35, -1.0, 1.9, { enter: 'dropDown', idle: 'sway' }),
+      P(6, 'santa', -2.35, -1.0, 1.9, { idle: 'sway' }),
       P(6, 'tree', 4.7, -1.2, 3.3, { idle: 'sway' }),
       P(6, 'armchair', 2.25, -0.35, 1.9),
       P(6, 'gifts', 2.9, 1.55, 0.95),
     ],
     steps: [
-      { lines: ['As I drew in my head, and was turning around,', 'Down the chimney St. Nicholas came with a bound.'] },
+      { actions: ['drop:santa@bound.'], lines: ['As I drew in my head, and was turning around,', 'Down the chimney St. Nicholas came with a bound.'] },
       { focus: 'santa', actions: ['soot:santa@soot;'], lines: ['He was dressed all in fur, from his head to his foot,', 'And his clothes were all tarnished with ashes and soot;'] },
       { focus: 'gifts', actions: ['nudge:gifts'], lines: ['A bundle of toys he had flung on his back,', 'And he looked like a peddler just opening his pack.'] },
     ],
@@ -229,9 +236,11 @@ export const story: Spread[] = [
           'His cheeks were like roses, his nose like a cherry!',
           'His droll little mouth was drawn up like a bow,',
           'And the beard on his chin was as white as the snow;',
+          'The stump of a pipe he held tight in his teeth,',
+          'And the smoke it encircled his head like a wreath;',
         ],
       },
-      { focus: 'santa+father', zoom: 0.3, actions: ['jiggle:santa@shook', 'nudge:father@laughed'],
+      { focus: 'santa+father', zoom: 0.3, actions: ['jiggle:santa@shook', 'giggle:father@laughed#2'],
         lines: [
           'He had a broad face and a little round belly,',
           'That shook when he laughed, like a bowl full of jelly.',

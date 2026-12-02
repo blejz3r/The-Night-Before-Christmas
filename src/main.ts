@@ -5,6 +5,7 @@ import '@fontsource/cormorant-garamond/600-italic.css';
 import './style.css';
 import gsap from 'gsap';
 import { Sound } from './audio';
+import { Backdrop } from './backdrop';
 import { tearSlip, VerseCard } from './card';
 import { SpreadLife } from './life';
 import { NARRATION } from './narration';
@@ -35,6 +36,8 @@ const single = () => mqPhone.matches;
 
 const world = new World($('world') as unknown as HTMLCanvasElement);
 world.drift = !reducedFlag;
+// the room around the book (a component of its own: ?room=0 leaves the book on the plain table)
+if (new URLSearchParams(location.search).get('room') !== '0') new Backdrop(world, root);
 function layout() {
   root.classList.toggle('single', single());
   // the reading slip stays in one place: under the book on desktop, under the diorama on phones

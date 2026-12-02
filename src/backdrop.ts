@@ -44,7 +44,9 @@ export class Backdrop {
   // ---------------------------------------------------------------- the table
 
   /** where the room photograph stands (tuned so its tabletop continues ours) */
-  readonly back = { x: 1, y: -7.5, z: -27, w: 78, tilt: -0.4 };
+  readonly back = { x: 1, y: 1.6, z: -17, w: 56, tilt: -0.3 };
+  /** the room photograph is used only down to where its own tabletop begins (one table: ours) */
+  private readonly ROOM_ONLY = 0.645;
   private backMesh?: THREE.Mesh;
 
   private async table() {
@@ -58,8 +60,10 @@ export class Backdrop {
       const t = new THREE.Texture(room);
       t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 8;
+      t.repeat.set(1, this.ROOM_ONLY);
+      t.offset.set(0, 1 - this.ROOM_ONLY);
       t.needsUpdate = true;
-      const h = (this.back.w * room.height) / room.width;
+      const h = (this.back.w * room.height * this.ROOM_ONLY) / room.width;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(this.back.w, h), new THREE.MeshBasicMaterial({ map: t, color: '#c9b9a8', fog: false }));
       m.renderOrder = -5;
       this.backMesh = m;
@@ -71,21 +75,20 @@ export class Backdrop {
     map.colorSpace = THREE.SRGBColorSpace;
     map.wrapS = map.wrapT = THREE.MirroredRepeatWrapping; // the photograph tiles without a seam
     map.anisotropy = 8;
-    map.rotation = Math.PI / 2; // the boards run away from us, like the photograph's
     map.repeat.set(1 / 15, 1 / 8.4);
     map.needsUpdate = true;
-    // our tabletop: solid around the book, thinning away toward the back so it melts into the
-    // photograph's tabletop (and never shows an edge)
+    // our tabletop: one walnut table; its far edge is softly out of focus against the room behind it
     const W = 80, D = 44, Z = -6; // from z = 16 (front) to z = -28 (back)
     const a = document.createElement('canvas');
     a.width = 256; a.height = 512;
     const ag = a.getContext('2d')!;
-    const zAt = (z: number) => (1 - (z - (Z - D / 2)) / D) * a.height; // canvas y for a table z
-    const fade = ag.createLinearGradient(0, zAt(-6), 0, zAt(-17));
+    // canvas y for a table z: the canvas top lands on the plane's far (back) edge once uploaded (flipY)
+    const zAt = (z: number) => ((z - (Z - D / 2)) / D) * a.height;
+    const fade = ag.createLinearGradient(0, zAt(-10.6), 0, zAt(-12));
     fade.addColorStop(0, '#fff'); fade.addColorStop(1, '#000');
     ag.fillStyle = '#000'; ag.fillRect(0, 0, 256, 512);
-    ag.fillStyle = fade; ag.fillRect(0, zAt(-17), 256, zAt(-6) - zAt(-17));
-    ag.fillStyle = '#fff'; ag.fillRect(0, zAt(-6), 256, 512 - zAt(-6));
+    ag.fillStyle = fade; ag.fillRect(0, zAt(-12), 256, zAt(-10.6) - zAt(-12));
+    ag.fillStyle = '#fff'; ag.fillRect(0, zAt(-10.6), 256, 512 - zAt(-10.6));
     const alpha = new THREE.CanvasTexture(a);
     const geo = new THREE.PlaneGeometry(W, D);
     // world-scaled uvs so the wood keeps its size whatever the plane's size
@@ -94,14 +97,15 @@ export class Backdrop {
     for (let k = 0; k < uv.count; k++) { uv2[k * 2] = pos.getX(k); uv2[k * 2 + 1] = pos.getY(k); }
     geo.setAttribute('uv1', new THREE.BufferAttribute(uv2, 2));
     map.channel = 1;
-    const top = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, alphaMap: alpha, transparent: true, depthWrite: false, color: '#ffd9b8' }));
+    const top = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, alphaMap: alpha, transparent: true, depthWrite: false, color: '#e2c7b0' }));
     top.rotation.x = -Math.PI / 2;
     top.position.set(0, TABLE, Z);
     top.renderOrder = -3;
     this.group.add(top);
-    // the warm pool of light the book lies in
-    const pool = flatGlow(30, 22, 'rgba(255,190,110,.22)', 'rgba(255,170,90,0)', THREE.AdditiveBlending);
-    pool.position.set(1.5, TABLE + 0.002, -1.2);
+    // the warm pool of light the book lies in: kept well inside the wood (its far edge ends before the
+    // table fades out), so it never paints a second, smooth "table" over the dark beyond the wood
+    const pool = flatGlow(26, 13, 'rgba(255,190,110,.22)', 'rgba(255,170,90,0)', THREE.AdditiveBlending);
+    pool.position.set(1.5, TABLE + 0.002, -0.4);
     pool.renderOrder = -2;
     this.group.add(pool);
     this.world.request();
@@ -114,7 +118,7 @@ export class Backdrop {
     m.position.set(this.back.x, this.back.y, this.back.z);
     m.rotation.set(this.back.tilt, 0, 0);
     const img = (m.material as THREE.MeshBasicMaterial).map!.image as HTMLImageElement;
-    const h = (this.back.w * img.height) / img.width;
+    const h = (this.back.w * img.height * this.ROOM_ONLY) / img.width;
     m.scale.set(1, 1, 1);
     m.geometry.dispose();
     m.geometry = new THREE.PlaneGeometry(this.back.w, h);
@@ -181,7 +185,7 @@ export class Backdrop {
       this.world.request();
       return m;
     };
-    const candle = await place('room/models/candle.glb.json', 2.5, 7.6, -7.6, -0.5);
+    const candle = await place('room/models/candle.glb.json', 2.15, 4.4, 7.05, -0.5);
     if (candle) this.flame(candle.holder, candle.size.y);
     // (an ornament's height includes its hanging loop, about half again the ball)
     await place('room/models/ornament.glb.json', 2.3, -9.0, 2.8, 0.5, { lie: 1.45 });

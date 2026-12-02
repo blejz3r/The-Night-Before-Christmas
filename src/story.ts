@@ -28,6 +28,10 @@ export interface Pop {
   on?: string;
   /** use only part of the picture, as fractions of its width (a wide row split into two cards) */
   crop?: [number, number];
+  /** what it is called when pointed at, if not the usual name for its id (see LABELS) */
+  label?: string;
+  /** drop small stray specks from the cut-out (loose dots left from cutting it out) */
+  despeck?: boolean;
   /** cut a round disc out of the picture: centre x (of width), centre y (of height), radius (of width) */
   disc?: [number, number, number];
   enter?: Enter;
@@ -38,6 +42,8 @@ export interface Step {
   lines: string[];
   /** the camera leans in on this pop-up while the step is read (omit for the whole spread) */
   focus?: string;
+  /** how far the camera leans in on the focus, 0..1 (default 1: all the way) */
+  zoom?: number;
   /**
    * moments fired when the step is revealed: named ones (see life.ts) or generic
    * 'nudge:<id>' (a paper hop and a twinkle), 'jiggle:<id>', 'soot:<id>', 'dash:<id>'.
@@ -130,7 +136,10 @@ export const story: Spread[] = [
     ground: 'snowNight',
     fx: ['sparkleTrail'],
     pops: [
-      P(4, 'village', -3.1, -2.2, 2.75),
+      // the village and its big moon across both pages, as one picture: cut down the middle at the gutter
+      // so each half folds with its own page (like the pine rows on spread 3)
+      P(4, 'village-l', -1.35, -2.2, 2.75, { src: S(4, 'village'), crop: [0, 0.5] }),
+      P(4, 'village-r', 1.35, -2.2, 2.75, { src: S(4, 'village'), crop: [0.5, 1] }),
       P(4, 'sleigh', 3.0, -0.6, 1.25, { y: 2.1, stick: true, enter: 'flyInRight', idle: 'bob' }),
       P(4, 'tree-left', -5.05, 1.2, 2.3, { idle: 'sway' }),
       P(4, 'tree-right', 5.05, 1.2, 2.2, { idle: 'sway' }),
@@ -138,9 +147,9 @@ export const story: Spread[] = [
       P(4, 'gifts', 2.55, 2.2, 0.78, { src: S(6, 'gifts') }),
     ],
     steps: [
-      { actions: ['nudge:village'], lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
+      { actions: ['nudge:village-l', 'nudge:village-r'], lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
       { focus: 'sleigh', actions: ['nudge:sleigh', 'appear:gifts@St.'], lines: ['With a little old driver, so lively and quick,', 'I knew in a moment it must be St. Nick.'] },
-      { focus: 'village', actions: ['dash:sleigh@whistled,'], lines: ['More rapid than eagles his coursers they came,', 'And he whistled, and shouted, and called them by name;'] },
+      { focus: 'village-l+village-r', actions: ['dash:sleigh@whistled,'], lines: ['More rapid than eagles his coursers they came,', 'And he whistled, and shouted, and called them by name;'] },
     ],
   },
   {
@@ -183,7 +192,7 @@ export const story: Spread[] = [
     ground: 'hearth',
     fx: ['soot'],
     pops: [
-      P(6, 'fireplace', -2.4, -1.65, 3.5),
+      P(6, 'fireplace', -2.4, -1.65, 3.5, { despeck: true }),
       P(6, 'santa', -2.35, -1.0, 1.9, { enter: 'dropDown', idle: 'sway' }),
       P(6, 'tree', 4.7, -1.2, 3.3, { idle: 'sway' }),
       P(6, 'armchair', 2.25, -0.35, 1.9),
@@ -197,31 +206,29 @@ export const story: Spread[] = [
   },
   {
     id: 7,
-    title: 'A wink and a nod',
-    alt: 'Santa rises up the chimney above a mantel of full stockings, with a finger beside his nose, between two felt Christmas trees.',
+    title: 'A right jolly old elf',
+    alt: 'St. Nicholas, round and merry with his sack of toys, stands in the firelit room while the narrator peeks over the back of the armchair, beside a felt Christmas tree and a pile of presents.',
     textPosition: 'bottom-left',
     ground: 'hearth',
     pops: [
-      P(7, 'fireplace', 2.9, -1.1, 3.6),
-      P(7, 'santa', 3.45, -1.1, 1.5, { on: 'fireplace', y: 2.5, idle: 'breathe' }),
-      P(7, 'mantel', 2.9, -1.1, 1.5, { on: 'fireplace', y: 1.3 }),
-      P(7, 'tree-left', -4.7, -0.9, 3.0, { idle: 'sway' }),
-      P(7, 'tree-right', -1.8, -1.3, 3.0, { idle: 'sway' }),
-      // the toys he takes from his pack, and the mouse that wakes to watch him
-      P(7, 'toys', -3.25, 1.2, 1.1, { src: S(6, 'gifts') }),
-      P(7, 'mouse', -1.1, 2.3, 0.46, { src: S(1, 'mouse'), idle: 'breathe' }),
+      // the narrator, peeking over the back of the armchair to watch him
+      P(7, 'tree', -5.0, -1.45, 3.0, { src: S(6, 'tree'), idle: 'sway' }),
+      P(7, 'armchair', -2.85, -0.65, 2.3, { src: S(6, 'armchair') }),
+      P(7, 'father', -2.75, -0.65, 1.0, { src: S(3, 'father'), on: 'armchair', y: 1.25, label: 'and I laughed when I saw him' }),
+      P(7, 'gifts', -3.1, 1.55, 0.85, { src: S(6, 'gifts') }),
+      // St. Nick himself, close and large: the poem stops here to look at him
+      P(7, 'santa', 2.75, -0.35, 3.3, { src: S(6, 'santa'), idle: 'breathe' }),
     ],
     steps: [
-      {
+      { focus: 'santa', zoom: 0.5, actions: ['nudge:santa@twinkled!', 'appear:father@cherry!'],
         lines: [
           'His eyes—how they twinkled! his dimples, how merry!',
           'His cheeks were like roses, his nose like a cherry!',
           'His droll little mouth was drawn up like a bow,',
           'And the beard on his chin was as white as the snow;',
         ],
-        actions: ['nudge:santa', 'appear:mouse@beard'],
       },
-      { focus: 'santa', actions: ['jiggle:santa@shook'],
+      { focus: 'santa+father', zoom: 0.3, actions: ['jiggle:santa@shook', 'nudge:father@laughed'],
         lines: [
           'He had a broad face and a little round belly,',
           'That shook when he laughed, like a bowl full of jelly.',
@@ -229,23 +236,40 @@ export const story: Spread[] = [
           'And I laughed when I saw him, in spite of myself;',
         ],
       },
-      { focus: 'mantel',
+    ],
+  },
+  {
+    id: 8,
+    title: 'A wink and a nod',
+    alt: 'Santa rises up the chimney above a mantel of full stockings, with a finger beside his nose, between two felt Christmas trees.',
+    textPosition: 'bottom-left',
+    ground: 'hearth',
+    pops: [
+      P(8, 'fireplace', 2.9, -1.1, 3.6, { src: S(7, 'fireplace'), despeck: true }),
+      P(8, 'santa', 3.45, -1.1, 1.5, { src: S(7, 'santa'), on: 'fireplace', y: 2.5, idle: 'breathe' }),
+      P(8, 'mantel', 2.9, -1.1, 1.5, { src: S(7, 'mantel'), on: 'fireplace', y: 1.3 }),
+      P(8, 'tree-left', -4.7, -0.9, 3.0, { src: S(7, 'tree-left'), idle: 'sway' }),
+      P(8, 'tree-right', -1.8, -1.3, 3.0, { src: S(7, 'tree-right'), idle: 'sway' }),
+      // the toys he takes from his pack for the stockings
+      P(8, 'toys', -3.25, 1.2, 1.1, { src: S(6, 'gifts') }),
+    ],
+    steps: [
+      { focus: 'mantel', actions: ['nudge:santa@wink', 'appear:toys@work,', 'stockings-fill@filled'],
         lines: [
           'A wink of his eye and a twist of his head',
           'Soon gave me to know I had nothing to dread;',
           'He spoke not a word, but went straight to his work,',
           'And filled all the stockings; then turned with a jerk,',
         ],
-        actions: ['appear:toys@work,', 'stockings-fill@filled'],
       },
       { focus: 'fireplace',
         lines: ['And laying his finger aside of his nose,', 'And giving a nod, up the chimney he rose;'],
-        actions: ['nudge:mouse@nod,', 'santa-rise@up'],
+        actions: ['santa-rise@up'],
       },
     ],
   },
   {
-    id: 8,
+    id: 9,
     title: 'Happy Christmas to all',
     alt: 'Santa waves goodbye from his sleigh as eight reindeer carry him across the moon, trailing sparkling stars over a sleeping paper village.',
     textPosition: 'bottom-center',
@@ -254,7 +278,13 @@ export const story: Spread[] = [
     pops: [
       // the full moon, cut as a paper disc from the village picture (the old crop lost its top edge)
       P(8, 'moon', 2.3, -2.7, 1.6, { y: 2.0, stick: true, src: S(4, 'village'), disc: [0.4995, 0.2735, 0.1425] }),
+      // a ridge of snowy pines and the sleeping village behind, across both pages (each cut at the gutter)
+      P(8, 'pines-l', -3.15, -2.9, 2.1, { src: S(3, 'trees'), crop: [0, 0.5] }),
+      P(8, 'pines-r', 3.15, -2.9, 2.1, { src: S(3, 'trees'), crop: [0.5, 1] }),
+      P(8, 'town-l', -0.86, -2.25, 2.6, { src: S(4, 'village'), crop: [0.02, 0.35] }),
+      P(8, 'town-r', 0.86, -2.25, 2.6, { src: S(4, 'village'), crop: [0.65, 0.98] }),
       P(8, 'sleigh', -3.0, -1.0, 1.6, { y: 2.05, stick: true, idle: 'bob' }),
+      P(8, 'fir', -5.05, 0.9, 2.1, { src: S(4, 'tree-left'), idle: 'sway' }),
       P(8, 'tree', 3.4, 0.9, 1.6, { idle: 'sway' }),
       P(8, 'border-bottom', -3.1, 2.6, 0.62),
     ],
@@ -276,8 +306,10 @@ export const REINDEER = ['Dasher', 'Dancer', 'Prancer', 'Vixen', 'Comet', 'Cupid
 export const LABELS: Record<string, string> = {
   fireplace: 'the fireplace', tree: 'the Christmas tree', 'tree-left': 'a fir tree', 'tree-right': 'a fir tree',
   armchair: 'the armchair', mouse: 'not even a mouse', window: 'the window', bed: 'snug in their beds',
-  children: 'the children', bubbles: 'visions of sugar-plums', house: 'the house', father: 'Father, at the sash',
+  children: 'the children', bubbles: 'visions of sugar-plums', house: 'the house',
   snowman: 'the snowman', moon: 'the moon', 'trees-l': 'snowy pines', 'trees-r': 'snowy pines',
   village: 'the sleeping village', sleigh: 'a miniature sleigh', reindeer: 'eight tiny reindeer',
-  gifts: 'a pile of presents', toys: 'a bundle of toys', santa: 'St. Nicholas', mantel: 'the stockings',
+  'village-l': 'the sleeping village', 'village-r': 'the sleeping village', 'town-l': 'the sleeping village',
+  'town-r': 'the sleeping village', 'pines-l': 'snowy pines', 'pines-r': 'snowy pines', fir: 'a fir tree',
+  gifts: 'a pile of presents', toys: 'a bundle of toys', santa: 'St. Nicholas', mantel: 'the stockings', father: 'Father, at the sash',
 };

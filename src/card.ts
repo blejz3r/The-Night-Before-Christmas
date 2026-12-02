@@ -1,8 +1,6 @@
 import gsap from 'gsap';
 import { story, type Spread } from './story';
 
-/** at most this many verse lines on the slip at once (the slip is sized for it, so it never changes size) */
-export const MAX_LINES = 4;
 
 /**
  * The verse of one spread, set on the reading slip. The slip itself (the torn paper) belongs to the
@@ -95,20 +93,15 @@ export class VerseCard {
     this.el.remove();
   }
 
+  /** every stanza of this page read so far: the slip grows down as the verse goes on */
   private visibleFor(j: number) {
-    const out: number[] = [];
-    let total = 0;
-    for (let k = j; k >= 0; k--) {
-      const n = this.def.steps[k].lines.length;
-      if (out.length && total + n > MAX_LINES) break;
-      out.unshift(k);
-      total += n;
-    }
-    return out;
+    return Array.from({ length: j + 1 }, (_, k) => k);
   }
 
   setStep(j: number, instant = false) {
     const vis = new Set(this.visibleFor(j));
+    const slip = this.el.closest<HTMLElement>('.slip');
+    const h0 = slip?.offsetHeight ?? 0;
     // the stanzas leaving the slip go at once, so the new lines are written in the same place every time
     this.blocks.forEach((b, k) => {
       if (!vis.has(k) && this.shown.has(k)) {
@@ -125,15 +118,20 @@ export class VerseCard {
       gsap.set(b, { opacity: 1 });
       const lines = b.querySelectorAll<HTMLElement>('.ln');
       gsap.killTweensOf(lines);
-      if ((instant && k !== j) || this.reduced()) gsap.set(lines, { clipPath: 'inset(-1em -0.3em -2em -3.4em)', opacity: 1 });
+      if ((instant && k !== j) || this.reduced()) gsap.set(lines, { clipPath: 'inset(-1em -2% -2em -3.4em)', opacity: 1 });
       else {
         // inked left to right, a line at a time
         gsap.fromTo(lines,
           { clipPath: 'inset(-1em 100% -2em -3.4em)', opacity: 0.35 },
-          { clipPath: 'inset(-1em -0.3em -2em -3.4em)', opacity: 1, duration: 1.05, stagger: 0.45, ease: 'power1.inOut', delay: instant ? 0.15 : 0 });
+          { clipPath: 'inset(-1em -2% -2em -3.4em)', opacity: 1, duration: 1.05, stagger: 0.45, ease: 'power1.inOut', delay: instant ? 0.15 : 0 });
       }
       this.shown.add(k);
     });
+    // the paper lengthens smoothly to take the new lines
+    const h1 = slip?.offsetHeight ?? 0;
+    if (slip && !instant && !this.reduced() && h0 > 0 && Math.abs(h1 - h0) > 1) {
+      gsap.fromTo(slip, { height: h0 }, { height: h1, duration: 0.55, ease: 'power2.out', clearProps: 'height' });
+    }
   }
 
   /** follow the narrator: light the word being read, mark the ones already read. null clears it. */

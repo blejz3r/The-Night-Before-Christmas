@@ -66,11 +66,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
    four lines so it never jumps; every line starts on one left edge and the drop cap hangs in the margin. */
 .cards { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 .slip {
-  /* a column of its own at the left; the book takes the rest of the table on the right */
-  position: absolute; left: max(28px, 2.4vw); top: 50%; translate: 0 -50%;
-  width: min(30.5vw, 470px);
+  /* a narrow column of its own at the top left, growing down as the verse goes on; the book has the rest */
+  position: absolute; left: max(28px, 2.4vw); top: max(78px, 10vh);
+  width: min(26.5vw, 395px); overflow: hidden;
   font-family: var(--serif); color: var(--ink);
-  font-size: clamp(13px, 1.01vw, 17px); line-height: 1.5;
+  font-size: clamp(13.5px, 1.02vw, 16.5px); line-height: 1.5;
   filter: drop-shadow(0 .3em .5em rgba(0, 0, 0, .4)) drop-shadow(0 .06em .1em rgba(0, 0, 0, .35));
   pointer-events: none;
   opacity: 0; transition: opacity .6s ease;
@@ -84,9 +84,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 .slip-text {
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr);
-  /* room for four lines plus the gap between two stanzas */
-  min-height: calc(4 * 1.5em + .55em + 2.35em + 1.6em);
-  padding: 1.15em 1.3em 1.2em 3.35em;
+  padding: 1.15em 1.2em 1.25em 3.2em;
 }
 .verse { grid-area: 1 / 1; align-self: center; justify-self: start; max-width: 100%; }
 .slip-head {
@@ -96,7 +94,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 .slip-head span:first-child { font-style: normal; text-transform: uppercase; letter-spacing: .16em; font-size: .86em; }
 .slip-head i { flex: 0 0 1.4em; height: 1px; background: currentColor; opacity: .45; }
-.stanza { margin: 0 0 .55em; }
+.stanza { margin: 0 0 .75em; }
 .stanza:last-of-type { margin-bottom: 0; }
 /* one left edge for every line; a line too long for the slip wraps with a hanging indent */
 .ln { display: block; position: relative; padding-left: 1.1em; text-indent: -1.1em; }

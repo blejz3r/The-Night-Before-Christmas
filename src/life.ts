@@ -260,11 +260,13 @@ export class SpreadLife {
     for (const name of this.set.spread.steps[step]?.actions ?? []) this.fire(name, instant);
   }
   reset(step: number) {
-    for (const name of this.set.spread.steps[step]?.actions ?? []) this.act(name.split('@')[0], false, true);
+    for (const name of this.set.spread.steps[step]?.actions ?? []) {
+      try { this.act(name.split('@')[0], false, true); } catch (e) { console.warn(e); }
+    }
   }
   /** one moment ('santa-rise', 'nudge:gifts'; any '@word' cue is ignored here) */
   fire(name: string, instant: boolean) {
-    this.act(name.split('@')[0], instant, false);
+    try { this.act(name.split('@')[0], instant, false); } catch (e) { console.warn(e); }
   }
 
   /** the reader clicked a pop-up: it hops on its hinge with a twinkle (only while it is up and shown) */
@@ -383,11 +385,12 @@ export class SpreadLife {
 
   /** world-space centre of a pop-up, for the camera to lean in on */
   focusPoint(id: string) {
-    const p = this.set.pieces.get(id);
-    if (!p) return null;
-    const v = new THREE.Vector3();
-    p.marker.getWorldPosition(v);
-    return v;
+    // 'a+b' frames the point between two pop-ups (the village halves, Santa and the narrator)
+    const ps = id.split('+').map((k) => this.set.pieces.get(k)).filter((p): p is Piece => !!p);
+    if (!ps.length) return null;
+    const v = new THREE.Vector3(), w = new THREE.Vector3();
+    for (const p of ps) { p.marker.getWorldPosition(w); v.add(w); }
+    return v.divideScalar(ps.length);
   }
 
   /** a ring of little paper stars around a pop-up */

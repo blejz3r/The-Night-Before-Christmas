@@ -87,11 +87,12 @@ story.reduce((n, sp) => { stepOffsets.push(n); return n + sp.steps.length; }, 0)
 /** lean the camera in on what this step is about (or back out to the whole spread) */
 function focusStep() {
   if (state.kind !== 'spread' || !active) { gsap.to(world.focus, { k: 0, duration: 0.6, ease: 'power2.inOut' }); return; }
-  const id = story[state.i].steps[state.step].focus;
+  const st = story[state.i].steps[state.step];
+  const id = st.focus;
   const at = id ? active.life.focusPoint(id) : null;
   gsap.killTweensOf(world.focus);
   if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.5, ease: 'power3.inOut' }); return; }
-  gsap.to(world.focus, { x: at.x, y: Math.max(0.85, Math.min(at.y, 1.9)), z: at.z, k: 1, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
+  gsap.to(world.focus, { x: at.x, y: Math.max(0.85, Math.min(at.y, 1.9)), z: at.z, k: st.zoom ?? 1, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
 }
 function unfocus(): Promise<void> {
   gsap.killTweensOf(world.focus);
@@ -491,6 +492,7 @@ const tag = document.createElement('div');
 tag.className = 'tag';
 tag.setAttribute('aria-hidden', 'true');
 root.appendChild(tag);
+const labelOf = (id: string) => active?.life.set.pieces.get(id)?.pop.label ?? LABELS[id];
 let hovered: string | null = null;
 let pickAt: { x: number; y: number } | null = null;
 let mouseAt: { x: number; y: number } | null = null;
@@ -507,7 +509,7 @@ world.onTick(() => {
   const at = pickAt ?? mouseAt!;
   pickAt = null;
   const id = pickable() && (document.elementFromPoint(at.x, at.y) === canvas) ? world.pick(at.x, at.y, active!.life.set) : null;
-  const label = id ? LABELS[id] : undefined;
+  const label = id ? labelOf(id) : undefined;
   hovered = label ? id : null;
   canvas.classList.toggle('over-pop', !!hovered);
   if (label) {
@@ -523,7 +525,7 @@ root.addEventListener('click', (e) => {
   enableTilt();
   // a click on a pop-up plays with it; anywhere else turns to the next verse
   const id = pickable() ? world.pick(e.clientX, e.clientY, active!.life.set) : null;
-  if (id && LABELS[id]) { active!.life.poke(id); return; }
+  if (id && labelOf(id)) { active!.life.poke(id); return; }
   next();
 });
 $('btn-next').addEventListener('click', () => next());
@@ -581,7 +583,7 @@ async function boot() {
   ]).catch(() => undefined);
   strip.style.transform = 'scaleX(.25)';
   await fonts;
-  world.paintCovers();
+  await world.paintCovers();
   strip.style.transform = 'scaleX(.5)';
   await world.prepare(0);
   strip.style.transform = 'scaleX(1)';
@@ -591,8 +593,8 @@ async function boot() {
   announce();
   root.classList.remove('is-loading');
   gsap.to(loader, { opacity: 0, duration: 0.7, onComplete: () => loader.remove() });
-  // warm every spread in the background so a drag never shows an empty page
-  await Promise.all(story.map((_, i) => world.prepare(i).catch(() => {})));
+  // warm every spread in the background, one at a time so the host isn't flooded, nearest pages first
+  for (let i = 1; i < story.length; i++) await world.prepare(i).catch(() => {});
 }
 void boot();
 

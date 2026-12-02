@@ -12,7 +12,7 @@
  *   closed  0 open .. 1 shut, with `edge` saying whether the front or back cover is moving
  */
 import * as THREE from 'three';
-import { paintBackCover, paintFrontCover, paintSpread } from './pages';
+import { paintBackCover, paintFrontCover, paintFrontCoverArt, paintSpread } from './pages';
 import { Pop, REINDEER, Spread, story } from './story';
 
 export const W = 6.05; // page width
@@ -37,27 +37,82 @@ function pagePose(side: 1 | -1, moving: boolean, f: number): Pose {
 const sheetY = (x: number, p: Pose) => sampleBow(x) * p.bow + p.lift;
 /** a spread closed further than this is under a leaf with no room to show: it isn't drawn */
 const HIDE_SHUT = 0.965;
+/** the fastest a pop-up stands up, in radians a second (a little under half a second from flat) */
+const RISE_RATE = 3.6;
 const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u); };
 
 // ---------------------------------------------------------------- textures
 
 const imgCache = new Map<string, Promise<HTMLImageElement>>();
+/** load a picture, trying again a few times (a busy host can drop a request); a failure isn't cached */
 function loadImage(src: string) {
   if (!imgCache.has(src)) {
-    imgCache.set(src, new Promise((res, rej) => {
+    const once = (url: string) => new Promise<HTMLImageElement>((res, rej) => {
       const img = new Image();
       img.decoding = 'async';
-      img.onload = () => res(img);
-      img.onerror = rej;
-      img.src = src;
-    }));
+      img.onload = () => (img.decode ? img.decode().catch(() => undefined) : Promise.resolve()).then(() => res(img));
+      img.onerror = () => rej(new Error(`could not load ${url}`));
+      img.src = url;
+    });
+    const p = (async () => {
+      let last: unknown;
+      for (let k = 0; k < 4; k++) {
+        try { return await once(k ? `${src}${src.includes('?') ? '&' : '?'}r=${k}` : src); }
+        catch (e) { last = e; await new Promise((r) => setTimeout(r, 400 * (k + 1))); }
+      }
+      throw last;
+    })();
+    imgCache.set(src, p);
+    p.catch(() => imgCache.delete(src));
   }
   return imgCache.get(src)!;
 }
 
 /** a cutout with a cream die-cut margin, plus a white silhouette for the paper back */
-function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number]) {
-  let img: HTMLImageElement | HTMLCanvasElement = src;
+/** clear the small loose specks a cut-out was left with (they get a cream die-cut ring and read as stray dots) */
+function despeckle(src: HTMLImageElement | HTMLCanvasElement) {
+  const full = document.createElement('canvas');
+  full.width = src.width; full.height = src.height;
+  const fg = full.getContext('2d')!;
+  fg.drawImage(src, 0, 0);
+  const k = Math.min(1, 512 / Math.max(src.width, src.height));
+  const W = Math.max(1, Math.round(src.width * k)), H = Math.max(1, Math.round(src.height * k));
+  const small = document.createElement('canvas');
+  small.width = W; small.height = H;
+  const sg = small.getContext('2d', { willReadFrequently: true })!;
+  sg.drawImage(src, 0, 0, W, H);
+  const a = sg.getImageData(0, 0, W, H).data;
+  const lab = new Int32Array(W * H);
+  const comps: { area: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+  for (let i = 0; i < W * H; i++) {
+    if (lab[i] || a[i * 4 + 3] < 128) continue;
+    const id = comps.length + 1, c = { area: 0, x0: W, y0: H, x1: 0, y1: 0 };
+    const stack = [i]; lab[i] = id;
+    while (stack.length) {
+      const q = stack.pop()!, x = q % W, y = (q / W) | 0;
+      c.area++; c.x0 = Math.min(c.x0, x); c.x1 = Math.max(c.x1, x); c.y0 = Math.min(c.y0, y); c.y1 = Math.max(c.y1, y);
+      for (const n of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q - W, q + W]) {
+        if (n >= 0 && n < W * H && !lab[n] && a[n * 4 + 3] >= 128) { lab[n] = id; stack.push(n); }
+      }
+    }
+    comps.push(c);
+  }
+  const big = Math.max(0, ...comps.map((c) => c.area));
+  comps.forEach((c, ci) => {
+    if (c.area >= big * 0.01) return;
+    const x0 = Math.max(0, c.x0 - 2), y0 = Math.max(0, c.y0 - 2), x1 = Math.min(W - 1, c.x1 + 2), y1 = Math.min(H - 1, c.y1 + 2);
+    // leave it if the box would also catch part of a real piece of the picture
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const l = lab[y * W + x];
+      if (l && l !== ci + 1 && comps[l - 1].area >= big * 0.01) return;
+    }
+    fg.clearRect(x0 / k, y0 / k, (x1 - x0 + 1) / k, (y1 - y0 + 1) / k);
+  });
+  return full;
+}
+
+function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean = false) {
+  let img: HTMLImageElement | HTMLCanvasElement = clean ? despeckle(src) : src;
   if (disc) {
     // a round paper disc cut from the picture (a full moon)
     const r = disc[2] * src.width, d = Math.round(r * 2);
@@ -65,7 +120,7 @@ function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, 
     c.width = c.height = d;
     const g = c.getContext('2d')!;
     g.beginPath(); g.arc(d / 2, d / 2, d / 2 - 1, 0, Math.PI * 2); g.clip();
-    g.drawImage(src, disc[0] * src.width - r, disc[1] * src.height - r, d, d, 0, 0, d, d);
+    g.drawImage(img, disc[0] * src.width - r, disc[1] * src.height - r, d, d, 0, 0, d, d);
     img = c;
   }
   const sx = crop ? Math.round(img.width * crop[0]) : 0;
@@ -165,14 +220,18 @@ export class SceneSet {
 
   async build() {
     let layer = 0;
-    for (const pop of this.spread.pops) {
-      const img = await loadImage(pop.src);
-      const { map, alpha, aspect, padY, sil } = dieCut(img, pop.crop, pop.disc);
+    // fetch the spread's pictures together (each retried), then build in story order
+    const imgs = await Promise.all(this.spread.pops.map((p) => loadImage(p.src).catch((e) => { console.warn(e); return null; })));
+    for (const [pi, pop] of this.spread.pops.entries()) {
+      const img = imgs[pi];
+      if (!img) continue; // still missing after the retries: leave this one card out, keep the spread
+      const { map, alpha, aspect, padY, sil } = dieCut(img, pop.crop, pop.disc, pop.despeck);
       const h = pop.h * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
       const piece: Piece = { pop, w, h, parts: [], acts: [], idles: [], mats: [], marker: new THREE.Object3D() };
       const host = pop.on ? this.pieces.get(pop.on) : undefined;
+      if (pop.on && !host) continue; // its host never loaded
 
       let lastGeo: THREE.BufferGeometry | null = null;
       const makeMesh = (u0: number, u1: number, pw: number) => {
@@ -361,8 +420,16 @@ export class SceneSet {
   }
 
   /** 0 = every pop-up standing, 1 = folded flat */
+  /** a card still rising toward where it should stand (setClosure limits how fast cards stand up) */
+  settling = false;
+  private lastClosureAt = 0;
+
   setClosure(c: number) {
     this.closure = c;
+    const now = performance.now();
+    const dt = Math.min(0.1, Math.max(0, (now - this.lastClosureAt) / 1000));
+    this.lastClosureAt = now;
+    this.settling = false;
     // the gap between this page and the leaf closing over it; each side keeps to its half of it
     const half = (Math.PI * (1 - c)) / 2;
     const tanHalf = half < Math.PI / 2 - 1e-3 ? Math.tan(half) : Infinity;
@@ -371,6 +438,12 @@ export class SceneSet {
       if (tanHalf !== Infinity) {
         const room = p.rMin * tanHalf * 0.9;
         if (room < p.height) a = Math.max(a, Math.acos(Math.max(0, room / p.height)));
+      }
+      // lying down is immediate (a card must never meet the closing leaf), but standing up is eased:
+      // cards right at the gutter can only rise once the leaf is fully down, and would otherwise snap up
+      if (a < p.angle - 1e-4) {
+        const floor = p.angle - RISE_RATE * dt;
+        if (a < floor) { a = floor; this.settling = true; }
       }
       p.angle = a;
       const t = a / (Math.PI / 2);
@@ -506,6 +579,7 @@ export class World {
       const dt = Math.min(0.05, t - (this.lastT || t));
       this.lastT = t;
       this.clock += dt;
+      if ([...this.sets.values()].some((st) => st.settling && st.sides['1'].visible)) this.display();
       if (this.drift && this.closed < 0.99) this.dirty = true;
       if (this.tickers.size) { this.tickers.forEach((f) => f(dt, t)); this.dirty = true; }
       if (this.dirty) { this.dirty = false; this.draw(); }
@@ -604,10 +678,12 @@ export class World {
   }
 
   /** print the cloth jackets (after the fonts have loaded) */
-  paintCovers() {
+  async paintCovers() {
+    // the front is the cover artwork; if it can't be fetched, the printed jacket is used instead
+    const art = await loadImage('covers/front.webp').catch(() => null);
     for (const s of [-1, 1] as const) {
       const m = this.jackets[String(s) as '1' | '-1'].material as THREE.MeshLambertMaterial;
-      m.map = canvasTex(s === -1 ? paintFrontCover() : paintBackCover());
+      m.map = canvasTex(s === -1 ? (art ? paintFrontCoverArt(art) : paintFrontCover()) : paintBackCover());
       m.color.set('#ffffff');
       m.needsUpdate = true;
     }
@@ -657,13 +733,15 @@ export class World {
     if (i < 0 || i >= story.length) return Promise.reject(new Error('no spread'));
     if (!this.building.has(i)) {
       const set = new SceneSet(story[i], i);
-      this.building.set(i, set.build().then(() => {
+      const job = set.build().then(() => {
         this.root.add(set.sides['-1'], set.sides['1']);
         set.setVisible(false);
         this.sets.set(i, set);
         this.page(i);
         return set;
-      }));
+      });
+      this.building.set(i, job);
+      job.catch(() => this.building.delete(i)); // try again next time it is asked for
     }
     return this.building.get(i)!;
   }

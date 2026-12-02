@@ -228,6 +228,33 @@ export function paintFrontCover(): HTMLCanvasElement {
   return canvas;
 }
 
+/**
+ * Front jacket from the cover artwork (public/covers/front.webp, the cover centred on a light ground).
+ * The art is narrower than the board (0.72 against 0.9 wide-to-tall), so it is trimmed a little top and
+ * bottom (outside its gold frame), widened 8%, and its outermost edge is mirrored into the last few
+ * percent at each side. Then the spine shading goes on, as on the printed jacket.
+ */
+export function paintFrontCoverArt(img: HTMLImageElement): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  const w = 900, h = 1000;
+  canvas.width = w; canvas.height = h;
+  const c = canvas.getContext('2d')!;
+  // the cover's place in the picture, as fractions (measured on the 2000 x 1125 artwork)
+  const sx = img.width * (669 / 2000), sw = img.width * (662 / 2000);
+  const sy = img.height * ((100 + 40) / 1125), sh = img.height * ((925 - 80) / 1125);
+  const inner = Math.round(w * 0.94), m = Math.round((w - inner) / 2);
+  c.drawImage(img, sx, sy, sw, sh, m, 0, inner, h);
+  // mirror the outer edge into the side margins
+  c.save(); c.translate(m, 0); c.scale(-1, 1); c.drawImage(canvas, m, 0, m, h, 0, 0, m, h); c.restore();
+  c.save(); c.translate(w, 0); c.scale(-1, 1); c.drawImage(canvas, w - 2 * m, 0, m, h, 0, 0, m, h); c.restore();
+  // spine groove on the left
+  const g = c.createLinearGradient(0, 0, w * 0.07, 0);
+  [[0, 'rgba(0,0,0,.55)'], [0.4, 'rgba(0,0,0,.05)'], [0.55, 'rgba(255,255,255,.1)'], [1, 'rgba(0,0,0,0)']]
+    .forEach(([t, col]) => g.addColorStop(t as number, col as string));
+  c.fillStyle = g; c.fillRect(0, 0, w * 0.07, h);
+  return canvas;
+}
+
 /** back jacket: spine on its right */
 export function paintBackCover(): HTMLCanvasElement {
   const canvas = document.createElement('canvas');

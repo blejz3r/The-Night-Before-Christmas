@@ -47,10 +47,18 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 #world { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 #world.over-pop { cursor: pointer; }
+/* the room beyond the table (backdrop.ts): a photograph, out of focus, seen past the table's far end */
+.room-back {
+  position: absolute; left: -3%; right: -3%; top: -4%; height: 62%; pointer-events: none;
+  background-position: center 60%; background-size: cover; background-repeat: no-repeat;
+  filter: blur(3px) brightness(.6) saturate(1.05);
+  -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 100%); mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
+}
+html.has-room .table { background: #120b06; }
 /* the room's vignette and grain (backdrop.ts): over the table, under the verse slip and the controls */
 .room-vignette {
   position: absolute; inset: 0; pointer-events: none; z-index: 2;
-  background: radial-gradient(ellipse 75% 70% at 60% 46%, rgba(0, 0, 0, 0) 52%, rgba(8, 4, 2, .5) 100%);
+  background: radial-gradient(ellipse 80% 78% at 60% 48%, rgba(0, 0, 0, 0) 48%, rgba(8, 4, 2, .62) 100%);
 }
 .room-vignette::after { content: ''; position: absolute; inset: 0; background: var(--grain); opacity: .07; mix-blend-mode: soft-light; }
 /* the name of the pop-up under the pointer, on a little paper tag */
@@ -155,6 +163,15 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pill-btn[aria-pressed='true'] .pause { display: block; }
 .pill-btn[aria-pressed='true'] .play { display: none; }
 .pill-btn[aria-pressed='true'] { border-color: rgba(255, 210, 110, .75); box-shadow: 0 0 14px rgba(255, 200, 90, .25); }
+/* Read to me is the way to enjoy the book: a solid gold button, the first thing the eye finds */
+#btn-narrate {
+  background: linear-gradient(180deg, #f3c862, #d99a33 60%, #c3842a); border: 1px solid rgba(255, 232, 170, .85);
+  color: #2b1405; text-shadow: 0 1px 0 rgba(255, 236, 190, .55); font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .38), 0 0 0 1px rgba(90, 45, 5, .35), inset 0 1px 0 rgba(255, 248, 220, .75), 0 0 22px rgba(255, 190, 80, .35);
+  backdrop-filter: none;
+}
+#btn-narrate:hover, #btn-narrate:focus-visible { background: linear-gradient(180deg, #f8d27a, #e2a640 60%, #cc8d30); border-color: #fff0c4; }
+#btn-narrate[aria-pressed='true'] { background: linear-gradient(180deg, #e9b955, #c98a2c); box-shadow: 0 6px 18px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 248, 220, .6), 0 0 26px rgba(255, 196, 90, .55); }
 #btn-sound .wave { display: none; }
 #btn-sound[aria-pressed='true'] .wave { display: block; }
 #btn-sound[aria-pressed='true'] .mute { display: none; }

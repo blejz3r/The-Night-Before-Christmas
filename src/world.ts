@@ -240,6 +240,8 @@ export interface Piece {
   mats: THREE.MeshLambertMaterial[];
   /** a point riding on the piece, for trails */
   marker: THREE.Object3D;
+  /** the die-cut margin around the picture, as fractions of the card's width and height */
+  pad: [number, number];
 }
 
 export class SceneSet {
@@ -266,7 +268,7 @@ export class SceneSet {
       const h = pop.h * keep * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
-      const piece: Piece = { pop, w, h, parts: [], acts: [], idles: [], mats: [], marker: new THREE.Object3D() };
+      const piece: Piece = { pop, w, h, parts: [], acts: [], idles: [], mats: [], marker: new THREE.Object3D(), pad: [padY / aspect, padY] };
       const host = pop.on ? this.pieces.get(pop.on) : undefined;
       if (pop.on && !host) continue; // its host never loaded
 
@@ -427,12 +429,25 @@ export class SceneSet {
     }
   }
 
+  /**
+   * The team's name tags, each on a string rising from its own reindeer's antlers. The team picture
+   * (spread 4's sleigh) has a lead pair and then three pairs, one reindeer of each pair running low
+   * and one high: the poem's names go to them front to back. Neighbouring tags alternate between two
+   * heights, so tags of reindeer that run close together never cover one another.
+   */
   private buildTags() {
     const r = this.pieces.get('reindeer');
     if (!r) return;
     const idle = r.idles[0];
-    const span = r.w * (r.pop.src.includes('s4-sleigh') ? 0.66 : 0.92);
-    const left = -r.w / 2 + r.w * 0.04;
+    // where each named reindeer's antlers are in the picture (fractions of its width and height)
+    const antlers: [number, number][] = [
+      [0.03, 0.06], [0.1, 0.05],   // Dasher, Dancer: the lead pair
+      [0.25, 0.28], [0.31, 0.1],   // Prancer (low), Vixen (high)
+      [0.405, 0.38], [0.45, 0.09], // Comet (low), Cupid (high)
+      [0.555, 0.46], [0.6, 0.07],  // Donder (low), Blitzen (high)
+    ];
+    const [px, py] = r.pad;
+    const at = (fx: number, fy: number) => new THREE.Vector2(-r.w / 2 + r.w * (px + fx * (1 - 2 * px)), r.h * (1 - py - fy * (1 - 2 * py)));
     REINDEER.forEach((name, i) => {
       const c = document.createElement('canvas');
       c.width = 256; c.height = 96;
@@ -442,14 +457,16 @@ export class SceneSet {
       g.fillStyle = '#a4202c'; g.font = '46px "IM Fell English", Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(name, 128, 50);
       const tex = canvasTex(c);
+      const a = at(...antlers[i]);
+      const tagY = r.h + (i % 2 ? 0.62 : 0.3); // two tiers of tags above the team
+      const len = Math.max(0.12, tagY - a.y);
       const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.19), new THREE.MeshLambertMaterial({ map: tex }));
-      const string = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, i % 2 ? 0.25 : 0.5, 4), new THREE.MeshBasicMaterial({ color: '#6b4a2b' }));
+      const string = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, len, 4), new THREE.MeshBasicMaterial({ color: '#6b4a2b' }));
       const holder = new THREE.Object3D();
-      const sh = i % 2 ? 0.25 : 0.5;
-      string.position.y = sh / 2;
-      tag.position.y = sh + 0.09;
+      string.position.y = len / 2;
+      tag.position.y = len + 0.09;
       holder.add(string, tag);
-      holder.position.set(left + (span * (i + 0.5)) / REINDEER.length, r.pop.h * 0.9, 0.04);
+      holder.position.set(a.x, a.y, 0.04);
       holder.scale.setScalar(0.001);
       idle.add(holder);
       this.tags.push(holder as unknown as THREE.Mesh);

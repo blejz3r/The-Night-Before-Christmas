@@ -2,78 +2,87 @@ import * as THREE from 'three';
 import type { World } from './world';
 
 /**
- * The room around the book: a walnut table in a warm pool of candlelight, two paper Christmas trees
- * out of focus behind it with fairy lights glowing, a candle and a few baubles on the table.
+ * The room around the book: a walnut table in a warm pool of candlelight, holly and pine laid on it,
+ * a candle, and beyond the table a cosy room out of focus (a fireplace and a Christmas tree in gold
+ * bokeh). Photographs from Magnific stock: "Walnut wood textured background design", "Christmas
+ * background golden bokeh … fireplace … scandinavian room", "Festive Christmas Decoration Holly
+ * Pine and Berries" (public/room/).
  *
- * It is a component of its own. It only adds things to the scene (below and around the book) and a
- * vignette over the page; it never touches the book, its pop-ups or their animation. Take it out
- * (or open the page with ?room=0) and the book sits on the plain green table as before.
+ * It is a component of its own. It only adds things around and under the book (in the 3D scene and
+ * one layer behind it) and a vignette over the page; it never touches the book, its pop-ups or their
+ * animation. Take it out (or open the page with ?room=0) and the book sits on the plain green table.
  */
 export class Backdrop {
   private group = new THREE.Group();
   private stops: (() => void)[] = [];
-  private overlay: HTMLElement;
+  private layers: HTMLElement[] = [];
 
   constructor(private world: World, host: HTMLElement) {
     this.group.name = 'backdrop';
     world.scene.add(this.group);
-    this.table();
-    this.candle(new THREE.Vector3(8.3, TABLE, -7.2));
-    this.baubles();
-    void this.trees();
+    // the room far behind: a photograph seen past the end of the table, softly out of focus
+    const back = document.createElement('div');
+    back.className = 'room-back';
+    back.setAttribute('aria-hidden', 'true');
+    back.style.backgroundImage = "url('room/room-bokeh.webp')";
+    host.insertBefore(back, host.querySelector('#world'));
     // a soft vignette and a whisper of grain over everything (pointer-transparent, under the HUD)
-    this.overlay = document.createElement('div');
-    this.overlay.className = 'room-vignette';
-    this.overlay.setAttribute('aria-hidden', 'true');
-    host.insertBefore(this.overlay, host.querySelector('.endui'));
+    const vignette = document.createElement('div');
+    vignette.className = 'room-vignette';
+    vignette.setAttribute('aria-hidden', 'true');
+    host.insertBefore(vignette, host.querySelector('.endui'));
+    this.layers.push(back, vignette);
     document.documentElement.classList.add('has-room');
+    void this.table();
+    this.candle(new THREE.Vector3(8.3, TABLE, -7.2));
+    void this.sprigs();
     world.request();
   }
 
   dispose() {
     this.stops.forEach((f) => f());
     this.world.scene.remove(this.group);
-    this.overlay.remove();
+    this.layers.forEach((l) => l.remove());
     document.documentElement.classList.remove('has-room');
   }
 
   // ---------------------------------------------------------------- the table
 
-  private table() {
-    const tex = new THREE.CanvasTexture(walnut());
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.anisotropy = 8;
-    const size = { w: 90, d: 70 };
-    tex.repeat.set(size.w / 16, size.d / 16);
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(size.w, size.d), new THREE.MeshLambertMaterial({ map: tex, color: '#a58c78' }));
+  private async table() {
+    const img = await load('room/walnut.webp').catch(() => null);
+    if (!img) return;
+    const map = new THREE.Texture(img);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.MirroredRepeatWrapping; // the photograph tiles without a seam
+    map.anisotropy = 8;
+    const W = 120, D = 64, Z = -8; // the table runs from z = 24 (front) to z = -40 (far end)
+    map.repeat.set(W / 26, D / 14.6);
+    map.needsUpdate = true;
+    // the far end of the table fades away into the room beyond, with no edge
+    const a = document.createElement('canvas');
+    a.width = 4; a.height = 512;
+    const ag = a.getContext('2d')!;
+    const zAt = (z: number) => (1 - (z - (Z - D / 2)) / D) * a.height; // canvas y for a table z
+    const grd = ag.createLinearGradient(0, zAt(-11), 0, zAt(-24));
+    grd.addColorStop(0, '#fff'); grd.addColorStop(1, '#000');
+    ag.fillStyle = '#fff'; ag.fillRect(0, 0, 4, 512);
+    ag.fillStyle = grd; ag.fillRect(0, 0, 4, zAt(-11));
+    ag.fillStyle = '#000'; ag.fillRect(0, 0, 4, zAt(-24));
+    const alpha = new THREE.CanvasTexture(a);
+    const top = new THREE.Mesh(
+      new THREE.PlaneGeometry(W, D),
+      new THREE.MeshLambertMaterial({ map, alphaMap: alpha, transparent: true, depthWrite: false, color: '#8f7766' }),
+    );
     top.rotation.x = -Math.PI / 2;
-    top.position.set(0, TABLE, -10);
+    top.position.set(0, TABLE, Z);
+    top.renderOrder = -3;
     this.group.add(top);
-
-    // the warm pool of light the book lies in, and the room falling away into shadow beyond it
-    const pool = flatGlow(30, 22, 'rgba(255,190,110,.22)', 'rgba(255,170,90,0)', THREE.AdditiveBlending);
+    // the warm pool of light the book lies in
+    const pool = flatGlow(32, 24, 'rgba(255,186,105,.26)', 'rgba(255,170,90,0)', THREE.AdditiveBlending);
     pool.position.set(1.5, TABLE + 0.002, -1.2);
+    pool.renderOrder = -2;
     this.group.add(pool);
-    // clear around the book, darkening to candle-shadow by ~26 units out, and dark beyond (no visible edge)
-    const span = 200;
-    const c = document.createElement('canvas');
-    c.width = c.height = 1024;
-    const g = c.getContext('2d')!;
-    const px = (u: number) => (u / span) * 1024;
-    const grd = g.createRadialGradient(512, 512, px(8), 512, 512, px(30));
-    grd.addColorStop(0, 'rgba(10,6,3,0)'); grd.addColorStop(0.55, 'rgba(10,6,3,.55)'); grd.addColorStop(1, 'rgba(10,6,3,.93)');
-    g.fillStyle = 'rgba(10,6,3,.93)'; g.fillRect(0, 0, 1024, 1024);
-    g.globalCompositeOperation = 'destination-out';
-    g.fillStyle = '#000'; g.beginPath(); g.arc(512, 512, px(30), 0, Math.PI * 2); g.fill();
-    g.globalCompositeOperation = 'source-over';
-    g.fillStyle = grd; g.beginPath(); g.arc(512, 512, px(30), 0, Math.PI * 2); g.fill();
-    const dt = new THREE.CanvasTexture(c);
-    dt.colorSpace = THREE.SRGBColorSpace;
-    const dark = new THREE.Mesh(new THREE.PlaneGeometry(span, span), new THREE.MeshBasicMaterial({ map: dt, transparent: true, depthWrite: false }));
-    dark.rotation.x = -Math.PI / 2;
-    dark.position.set(2, TABLE + 0.003, -3);
-    this.group.add(dark);
+    this.world.request();
   }
 
   // ---------------------------------------------------------------- the candle
@@ -110,83 +119,28 @@ export class Backdrop {
     }));
   }
 
-  // ---------------------------------------------------------------- baubles on the table
+  // ---------------------------------------------------------------- holly and pine laid on the table
 
-  private baubles() {
-    const list: [number, number, string, number][] = [
-      [-8.2, 2.9, '#a51e2a', 0.42], [-7.2, 3.9, '#c9952f', 0.3], [8.6, 3.4, '#1f5a3a', 0.36], [9.4, 2.4, '#a51e2a', 0.26],
-    ];
-    for (const [x, z, color, r] of list) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 20), new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.12 }));
-      m.position.set(x, TABLE + r, z);
-      m.castShadow = true;
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.22, r * 0.25, r * 0.28, 12), new THREE.MeshLambertMaterial({ color: '#c9a65a' }));
-      cap.position.set(0, r * 0.98, 0);
-      m.add(cap);
-      // a small highlight, as on glass
-      const shine = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,240,215,1)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.45 }));
-      shine.scale.setScalar(r * 0.7);
-      shine.position.set(-r * 0.35, r * 0.4, r * 0.75);
-      m.add(shine);
-      this.group.add(m);
-    }
-  }
-
-  // ---------------------------------------------------------------- the trees behind, out of focus
-
-  private async trees() {
-    const place = async (src: string, x: number, z: number, h: number, tint: string) => {
-      const img = await load(src).catch(() => null);
-      if (!img) return null;
-      // painted soft, as a camera focused on the book would see it
-      const c = document.createElement('canvas');
-      const k = 512 / Math.max(img.width, img.height);
-      const pad = 40;
-      c.width = Math.round(img.width * k) + pad * 2; c.height = Math.round(img.height * k) + pad * 2;
-      const g = c.getContext('2d')!;
-      g.filter = 'blur(9px) brightness(0.62) saturate(0.95)';
-      g.drawImage(img, pad, pad, c.width - pad * 2, c.height - pad * 2);
-      g.filter = 'none';
-      g.globalCompositeOperation = 'source-atop';
-      g.fillStyle = tint; g.fillRect(0, 0, c.width, c.height);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const w = (h * c.width) / c.height;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-      m.position.set(x, TABLE + h / 2 - h * (pad / c.height), z);
-      m.renderOrder = -2;
-      this.group.add(m);
-      return { m, w, h };
+  private async sprigs() {
+    const img = await load('room/sprig.webp').catch(() => null);
+    if (!img) return;
+    const map = new THREE.Texture(img);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    map.needsUpdate = true;
+    const lay = (x: number, z: number, size: number, turn: number, flip = false) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map, alphaTest: 0.45, color: '#d8cfc4' }));
+      m.rotation.set(-Math.PI / 2, 0, turn);
+      if (flip) m.scale.x = -1;
+      m.position.set(x, TABLE + 0.01, z);
+      // a soft shadow under it, so it lies on the wood rather than floating over it
+      const sh = flatGlow(size * 0.9, size * 0.9, 'rgba(8,4,2,.45)', 'rgba(8,4,2,0)', THREE.NormalBlending);
+      sh.position.set(x + 0.15, TABLE + 0.004, z + 0.2);
+      sh.renderOrder = -1;
+      this.group.add(sh, m);
     };
-    const a = await place('scenes/s2/s2-tree.webp', -2.5, -19, 12, 'rgba(40,20,10,.3)');
-    const b = await place('scenes/s6/s6-tree.webp', 11.5, -17, 11, 'rgba(40,20,10,.26)');
-    // fairy lights: soft discs of warm light scattered over the trees, slowly breathing
-    const tex = bokehTex();
-    const colors = ['#ffd38a', '#ffe6b8', '#ffb46a', '#ff8a6a', '#fff1d6', '#ffcf7a'];
-    const lights: { s: THREE.Sprite; ph: number; base: number }[] = [];
-    let seed = 11;
-    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
-    for (const t of [a, b]) {
-      if (!t) continue;
-      for (let i = 0; i < 26; i++) {
-        // inside the tree's cone, more toward the wide bottom
-        const v = Math.sqrt(rnd());
-        const y = (0.12 + 0.78 * (1 - v)) * t.h;
-        const half = (t.w * 0.42) * (1 - y / t.h);
-        const s = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: tex, color: colors[i % colors.length], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5,
-        }));
-        const size = 0.45 + rnd() * 0.55;
-        s.scale.set(size, size, 1);
-        s.position.set(t.m.position.x + (rnd() * 2 - 1) * half, TABLE + y, t.m.position.z + 0.1);
-        s.renderOrder = -1;
-        this.group.add(s);
-        lights.push({ s, ph: rnd() * Math.PI * 2, base: 0.35 + rnd() * 0.35 });
-      }
-    }
-    this.stops.push(this.world.onTick((_, t) => {
-      for (const l of lights) (l.s.material as THREE.SpriteMaterial).opacity = l.base * (0.7 + 0.3 * Math.sin(t * 1.3 + l.ph));
-    }));
+    lay(-9.2, 3.1, 4.6, 0.5);
+    lay(11.2, -3.6, 4.2, -2.3, true);
     this.world.request();
   }
 }
@@ -203,47 +157,6 @@ function load(src: string) {
     img.onerror = rej;
     img.src = src;
   });
-}
-
-/** a tile of walnut boards with long grain (repeats seamlessly across the table) */
-function walnut() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 1024;
-  const g = c.getContext('2d')!;
-  let seed = 3;
-  const r = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
-  const tones = ['#5b3a24', '#64412a', '#553521', '#6a4630'];
-  const rows = 2, ph = c.height / rows;
-  for (let j = 0; j < rows; j++) {
-    const y0 = j * ph;
-    g.fillStyle = tones[j % tones.length];
-    g.fillRect(0, y0, c.width, ph);
-    // long grain lines, wavering gently along the board
-    for (let k = 0; k < 120; k++) {
-      const yy = y0 + r() * ph, amp = 2 + r() * 7, f = 0.004 + r() * 0.01, phs = r() * 6;
-      g.strokeStyle = r() > 0.5 ? `rgba(30,16,8,${0.08 + r() * 0.12})` : `rgba(140,95,60,${0.05 + r() * 0.08})`;
-      g.lineWidth = 0.6 + r() * 1.8;
-      g.beginPath();
-      for (let x = 0; x <= c.width; x += 16) {
-        const y = yy + Math.sin(x * f + phs) * amp + Math.sin(x * f * 3.1 + phs) * amp * 0.25;
-        if (x) g.lineTo(x, y); else g.moveTo(x, y);
-      }
-      g.stroke();
-    }
-    // a soft sheen across each board, darker toward its edges
-    const sh = g.createLinearGradient(0, y0, 0, y0 + ph);
-    sh.addColorStop(0, 'rgba(0,0,0,.16)'); sh.addColorStop(0.2, 'rgba(255,220,180,.05)');
-    sh.addColorStop(0.65, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(0,0,0,.16)');
-    g.fillStyle = sh; g.fillRect(0, y0, c.width, ph);
-    // the seam
-    g.fillStyle = 'rgba(15,8,4,.45)'; g.fillRect(0, y0, c.width, 1.5);
-  }
-  // fine pores
-  for (let i = 0; i < 9000; i++) {
-    g.fillStyle = r() > 0.5 ? 'rgba(20,10,5,.18)' : 'rgba(170,120,80,.08)';
-    g.fillRect(r() * c.width, r() * c.height, 1 + r() * 3, 1);
-  }
-  return c;
 }
 
 /** a flat radial wash laid on the table (light or shadow) */
@@ -269,20 +182,6 @@ function glowTex(color: string) {
   const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
   grd.addColorStop(0, color); grd.addColorStop(0.25, color.replace(/[\d.]+\)$/, '.45)')); grd.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-/** an out-of-focus light: a soft disc with a slightly brighter rim, like a lens sees it */
-function bokehTex() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 60);
-  grd.addColorStop(0, 'rgba(255,255,255,.55)'); grd.addColorStop(0.78, 'rgba(255,255,255,.62)');
-  grd.addColorStop(0.9, 'rgba(255,255,255,.9)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grd; g.beginPath(); g.arc(64, 64, 60, 0, Math.PI * 2); g.fill();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

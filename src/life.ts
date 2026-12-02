@@ -63,6 +63,7 @@ export class SpreadLife {
       for (const m of p.mats) { gsap.killTweensOf(m); m.opacity = 1; m.transparent = false; m.depthWrite = true; }
     }
     for (const t of set.tags) { gsap.killTweensOf(t.scale); t.scale.setScalar(0.001); }
+    world.clearPage(set.index);
     // pop-ups that 'appear:' or 'drop:' later in the verse wait off the page until their word
     for (const st of set.spread.steps) for (const name of st.actions ?? []) {
       const [kind, id] = name.split('@')[0].split(':');
@@ -140,13 +141,13 @@ export class SpreadLife {
 
   /** before the paper moves */
   leave() {
-    if (this.finale) gsap.to(this.finale.material as THREE.MeshBasicMaterial, { opacity: 0, duration: 0.4 });
     this.idleStop?.();
     this.fxStop.forEach((f) => f());
     this.fxStop = [];
   }
 
   dispose() {
+    this.finaleTween?.progress(1).kill(); // a page turned mid-writing keeps its words whole
     this.leave();
     this.particleStop?.();
     this.particles.forEach((q) => this.group.remove(q.s));
@@ -309,102 +310,100 @@ export class SpreadLife {
 
   // ---------------- the last words, written across the book in gold ink
 
-  private finale?: THREE.Mesh;
+  private finale = false;
+  private finaleTween?: gsap.core.Tween;
   /**
-   * The closing words, set on the right-hand page like the last page of a printed book: a small
-   * ornament, the two lines in gold, a rule and "The End". Written in, line by line, as if by a pen.
+   * The closing words, printed into the right-hand page like the last page of a real book: a small
+   * star between two rules, the two lines in gold foil, a rule and THE END. They are drawn onto the
+   * page's own paper, so the light, the shadows and the bend of the leaf fall on them like on the rest
+   * of the printing, and the paper's fibres show faintly through the foil. Written in line by line.
    */
   writeFinale(instant: boolean) {
     if (this.finale) return;
-    const c = document.createElement('canvas');
-    c.width = 1800; c.height = 1080;
-    const g = c.getContext('2d')!;
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    // the right page is 6.05 wide; leave it a margin all round
-    const W = 5.0, H = (W * c.height) / c.width;
-    const plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(W, H),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
-    );
-    plane.rotation.x = -Math.PI / 2;
-    plane.position.set(3.05, 0.012, 0.75);
-    plane.renderOrder = 2;
-    this.group.add(plane);
-    this.finale = plane;
-
-    const cx = c.width / 2;
+    this.finale = true;
+    const i = this.set.index;
+    // where it goes on the spread's 1900 x 1000 layout: the middle of the right page, toward the front
+    const cx = 1430, top = 470;
     const lines = [
-      { text: 'Happy Christmas to all,', y: 430 },
-      { text: 'and to all a good-night!', y: 610 },
+      { text: 'Merry Christmas to all,', y: top + 95 },
+      { text: 'and to all a good-night!', y: top + 182 },
     ];
-    const ink = g.createLinearGradient(0, 300, 0, 700);
-    [['#9a6418', 0], ['#e6bd5a', 0.35], ['#fbe7a6', 0.5], ['#d29a35', 0.66], ['#8f5c16', 1]]
-      .forEach(([col, t]) => ink.addColorStop(t as number, col as string));
-    const star = (x: number, y: number, r: number) => {
+    const font = 'italic 600 66px "Cormorant Garamond", Georgia, serif';
+    // the foil is set on its own sheet first, then laid onto the paper a touch translucent and worn
+    const foil = document.createElement('canvas');
+    foil.width = 900; foil.height = 420;
+    const fg = foil.getContext('2d')!;
+    const ox = cx - foil.width / 2, oy = top - 60;
+    const wear: [number, number, number][] = [];
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    for (let k = 0; k < 420; k++) wear.push([rnd() * foil.width, rnd() * foil.height, 0.4 + rnd() * 1.1]);
+    const gold = (g: CanvasRenderingContext2D, y0: number, y1: number) => {
+      const ink = g.createLinearGradient(0, y0, 0, y1);
+      [['#6f430b', 0], ['#b98526', 0.3], ['#e2b95a', 0.5], ['#a96f1c', 0.7], ['#5e3807', 1]]
+        .forEach(([col, t]) => ink.addColorStop(t as number, col as string));
+      return ink;
+    };
+    const star = (g: CanvasRenderingContext2D, x: number, y: number, r: number) => {
       g.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.42 : r;
+      for (let k = 0; k < 10; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI) / 5, rr = k % 2 ? r * 0.42 : r;
         g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
       }
       g.closePath(); g.fill();
     };
-    const rule = (y: number, half: number, gapHalf = 0) => {
-      g.fillStyle = 'rgba(150,100,30,.75)';
-      g.fillRect(cx - half, y - 1.5, half - gapHalf, 3);
-      g.fillRect(cx + gapHalf, y - 1.5, half - gapHalf, 3);
-    };
     const draw = (p: number) => {
-      g.clearRect(0, 0, c.width, c.height);
-      // head ornament: a star between two short rules
+      fg.clearRect(0, 0, foil.width, foil.height);
+      fg.save();
+      fg.translate(-ox, -oy);
       const head = Math.min(1, p * 4);
-      g.globalAlpha = head;
-      rule(250, 210, 52);
-      g.fillStyle = ink; star(cx, 250, 34);
-      g.globalAlpha = 1;
-      lines.forEach((ln, i) => {
-        // each line is "written" left to right, the second after the first
-        const lp = Math.max(0, Math.min(1, (p - 0.1) * 2.6 - i));
+      fg.globalAlpha = head;
+      fg.fillStyle = gold(fg, top - 15, top + 15);
+      fg.fillRect(cx - 150, top - 1, 112, 2); fg.fillRect(cx + 38, top - 1, 112, 2);
+      star(fg, cx, top, 15);
+      fg.globalAlpha = 1;
+      fg.font = font; fg.textAlign = 'center'; fg.textBaseline = 'alphabetic';
+      lines.forEach((ln, li) => {
+        const lp = Math.max(0, Math.min(1, (p - 0.1) * 2.6 - li));
         if (lp <= 0) return;
-        g.save();
-        g.font = 'italic 600 156px "Cormorant Garamond", Georgia, serif';
-        g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-        const w = g.measureText(ln.text).width;
-        const x0 = cx - w / 2 - 20;
-        g.beginPath(); g.rect(x0, 0, (w + 40) * lp, c.height); g.clip();
-        // pressed into the paper: a faint dark rim below, a light edge above
-        g.fillStyle = 'rgba(90,50,10,.35)'; g.fillText(ln.text, cx + 1.5, ln.y + 3);
-        g.fillStyle = 'rgba(255,248,225,.55)'; g.fillText(ln.text, cx - 1, ln.y - 1.5);
-        g.fillStyle = ink; g.fillText(ln.text, cx, ln.y);
-        if (lp < 1) {
-          const nx = x0 + (w + 40) * lp;
-          const r = g.createRadialGradient(nx, ln.y - 40, 0, nx, ln.y - 40, 80);
-          r.addColorStop(0, 'rgba(255,236,170,.85)'); r.addColorStop(1, 'rgba(255,236,170,0)');
-          g.fillStyle = r; g.fillRect(nx - 80, ln.y - 120, 160, 160);
-        }
-        g.restore();
+        const w = fg.measureText(ln.text).width;
+        const x0 = cx - w / 2 - 12;
+        fg.save();
+        fg.beginPath(); fg.rect(x0, 0, (w + 24) * lp, 2000); fg.clip();
+        fg.fillStyle = gold(fg, ln.y - 55, ln.y + 12);
+        fg.fillText(ln.text, cx, ln.y);
+        fg.restore();
       });
-      // the rule and "The End" settle in last
       const tail = Math.max(0, Math.min(1, (p - 0.86) / 0.14));
       if (tail > 0) {
-        g.globalAlpha = tail;
-        rule(735, 150);
-        g.font = '600 46px "Cormorant Garamond", Georgia, serif';
-        g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-        g.fillStyle = 'rgba(120,52,30,.85)';
-        (g as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '14px';
-        g.fillText('THE END', cx + 7, 830);
-        g.globalAlpha = 1;
+        fg.globalAlpha = tail;
+        fg.fillStyle = gold(fg, top + 215, top + 260);
+        fg.fillRect(cx - 70, top + 220, 140, 2);
+        fg.font = '600 21px "Cormorant Garamond", Georgia, serif';
+        (fg as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '7px';
+        fg.fillText('THE END', cx + 3.5, top + 262);
+        fg.globalAlpha = 1;
       }
-      tex.needsUpdate = true;
+      fg.restore();
+      // worn foil: tiny flecks where the paper shows through
+      fg.globalCompositeOperation = 'destination-out';
+      fg.fillStyle = 'rgba(0,0,0,.55)';
+      for (const [x, y, r] of wear) { fg.beginPath(); fg.arc(x, y, r, 0, Math.PI * 2); fg.fill(); }
+      fg.globalCompositeOperation = 'source-over';
+      this.world.printOnPage(i, (c) => {
+        // pressed into the paper: a soft dark lip below, a faint light edge above, then the foil
+        c.globalAlpha = 0.28; c.filter = 'blur(0.6px) brightness(0.25)'; c.drawImage(foil, ox + 1, oy + 1.6);
+        c.globalAlpha = 0.35; c.filter = 'brightness(2.2) saturate(0.3)'; c.drawImage(foil, ox - 0.6, oy - 0.8);
+        c.filter = 'none'; c.globalAlpha = 0.94; c.drawImage(foil, ox, oy);
+        c.globalAlpha = 1;
+      });
     };
     // clear the stage for the closing words: the front pop-ups bow out, the verse slip steps aside
     for (const id of ['tree', 'border-bottom']) { const p = this.set.pieces.get(id); if (p) this.fade(p, 0, instant ? 0 : 0.9); }
     window.dispatchEvent(new CustomEvent('book:finale', { detail: true }));
     if (instant || this.reduced()) { draw(1); return; }
     const o = { p: 0 };
-    gsap.to(o, { p: 1, duration: 5, ease: 'power1.inOut', onUpdate: () => draw(o.p) });
+    this.finaleTween = gsap.to(o, { p: 1, duration: 5, ease: 'power1.inOut', onUpdate: () => draw(o.p) });
     this.sound.bells(4);
   }
 
@@ -458,9 +457,18 @@ export class SpreadLife {
       const holder = this.set.tags[Number(id)];
       if (!holder || undo || instant || this.reduced()) return;
       const tag = holder.children[1] as THREE.Mesh | undefined;
-      gsap.killTweensOf(holder.scale);
-      gsap.fromTo(holder.scale, { x: 1, y: 1, z: 1 }, { x: 1.75, y: 1.75, z: 1.75, duration: 0.24, ease: 'power2.out', yoyo: true, repeat: 1 });
-      gsap.fromTo(holder.position, { y: holder.position.y }, { y: holder.position.y + 0.12, duration: 0.22, ease: 'power2.out', yoyo: true, repeat: 1 });
+      // it comes forward as it grows, so it passes in front of its neighbours instead of through them
+      const rest = (holder.userData.rest ??= { y: holder.position.y, z: holder.position.z }) as { y: number; z: number };
+      gsap.killTweensOf(holder.scale); gsap.killTweensOf(holder.position);
+      holder.position.set(holder.position.x, rest.y, rest.z);
+      holder.renderOrder = 3;
+      holder.children.forEach((ch) => { ch.renderOrder = 3; });
+      gsap.timeline()
+        .to(holder.scale, { x: 1.55, y: 1.55, z: 1.55, duration: 0.26, ease: 'back.out(2)' }, 0)
+        .to(holder.position, { y: rest.y + 0.1, z: rest.z + 0.3, duration: 0.26, ease: 'power2.out' }, 0)
+        .to(holder.scale, { x: 1, y: 1, z: 1, duration: 0.42, ease: 'power2.inOut' }, 0.62)
+        .to(holder.position, { y: rest.y, z: rest.z, duration: 0.42, ease: 'power2.inOut' }, 0.62)
+        .add(() => { holder.renderOrder = 0; holder.children.forEach((ch) => { ch.renderOrder = 0; }); });
       const mat = tag?.material as THREE.MeshLambertMaterial | undefined;
       if (mat) {
         mat.emissive.set('#ffc34d');
@@ -568,7 +576,7 @@ export class SpreadLife {
       }
       case 'finale-script': {
         if (undo) {
-          if (this.finale) { this.group.remove(this.finale); this.finale = undefined; }
+          if (this.finale) { this.finaleTween?.kill(); this.world.clearPage(this.set.index); this.finale = false; }
           for (const id of ['tree', 'border-bottom']) { const p = this.set.pieces.get(id); if (p) this.fade(p, 1, 0.5); }
           window.dispatchEvent(new CustomEvent('book:finale', { detail: false }));
           break;

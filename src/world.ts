@@ -69,8 +69,12 @@ function loadImage(src: string) {
 }
 
 /** a cutout with a cream die-cut margin, plus a white silhouette for the paper back */
-/** clear the small loose specks a cut-out was left with (they get a cream die-cut ring and read as stray dots) */
-function despeckle(src: HTMLImageElement | HTMLCanvasElement) {
+/**
+ * Clear loose islands of paint from a cut-out, exactly (pixel by pixel, not by box).
+ * keep: islands smaller than this share of the biggest one go. top: only islands in the upper half
+ * (stray dots left over the top of a fireplace, not the ash and logs on its hearth).
+ */
+function despeckle(src: HTMLImageElement | HTMLCanvasElement, keep = 0.01, top = false) {
   const full = document.createElement('canvas');
   full.width = src.width; full.height = src.height;
   const fg = full.getContext('2d')!;
@@ -83,36 +87,52 @@ function despeckle(src: HTMLImageElement | HTMLCanvasElement) {
   sg.drawImage(src, 0, 0, W, H);
   const a = sg.getImageData(0, 0, W, H).data;
   const lab = new Int32Array(W * H);
-  const comps: { area: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+  const comps: { area: number; cy: number }[] = [];
   for (let i = 0; i < W * H; i++) {
     if (lab[i] || a[i * 4 + 3] < 128) continue;
-    const id = comps.length + 1, c = { area: 0, x0: W, y0: H, x1: 0, y1: 0 };
+    const id = comps.length + 1;
+    let area = 0, sy = 0;
     const stack = [i]; lab[i] = id;
     while (stack.length) {
       const q = stack.pop()!, x = q % W, y = (q / W) | 0;
-      c.area++; c.x0 = Math.min(c.x0, x); c.x1 = Math.max(c.x1, x); c.y0 = Math.min(c.y0, y); c.y1 = Math.max(c.y1, y);
+      area++; sy += y;
       for (const n of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q - W, q + W]) {
         if (n >= 0 && n < W * H && !lab[n] && a[n * 4 + 3] >= 128) { lab[n] = id; stack.push(n); }
       }
     }
-    comps.push(c);
+    comps.push({ area, cy: sy / area / H });
   }
   const big = Math.max(0, ...comps.map((c) => c.area));
-  comps.forEach((c, ci) => {
-    if (c.area >= big * 0.01) return;
-    const x0 = Math.max(0, c.x0 - 2), y0 = Math.max(0, c.y0 - 2), x1 = Math.min(W - 1, c.x1 + 2), y1 = Math.min(H - 1, c.y1 + 2);
-    // leave it if the box would also catch part of a real piece of the picture
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const l = lab[y * W + x];
-      if (l && l !== ci + 1 && comps[l - 1].area >= big * 0.01) return;
+  const drop = comps.map((c) => c.area < big * keep && (!top || c.cy < 0.5));
+  if (!drop.some(Boolean)) return full;
+  // a mask of the islands that go (grown by a pixel so their soft edges go too), cut out of the picture
+  const mask = document.createElement('canvas');
+  mask.width = W; mask.height = H;
+  const mg = mask.getContext('2d')!;
+  const md = mg.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const l = lab[i];
+    if (!l || !drop[l - 1]) continue;
+    const x = i % W, y = (i / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      const j = (yy * W + xx) * 4;
+      const lj = lab[yy * W + xx];
+      if (lj && !drop[lj - 1]) continue; // never bite into a piece that stays
+      md.data[j + 3] = 255;
     }
-    fg.clearRect(x0 / k, y0 / k, (x1 - x0 + 1) / k, (y1 - y0 + 1) / k);
-  });
+  }
+  mg.putImageData(md, 0, 0);
+  fg.globalCompositeOperation = 'destination-out';
+  fg.drawImage(mask, 0, 0, full.width, full.height);
+  fg.globalCompositeOperation = 'source-over';
   return full;
 }
 
-function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean = false, trim = false) {
-  let img: HTMLImageElement | HTMLCanvasElement = clean ? despeckle(src) : src;
+function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean: boolean | 'top' | 'main' = false, trim = false) {
+  let img: HTMLImageElement | HTMLCanvasElement =
+    clean === 'main' ? despeckle(src, 0.25) : clean === 'top' ? despeckle(src, 0.01, true) : clean ? despeckle(src) : src;
   if (disc) {
     // a round paper disc cut from the picture (a full moon)
     const r = disc[2] * src.width, d = Math.round(r * 2);
@@ -741,8 +761,43 @@ export class World {
   }
 
   page(i: number) {
-    if (!this.pageTex.has(i)) this.pageTex.set(i, canvasTex(paintSpread(story[i], i, story.length)));
+    // the last spread is painted at twice the size: its closing words are printed into the paper
+    if (!this.pageTex.has(i)) this.pageTex.set(i, canvasTex(paintSpread(story[i], i, story.length, i === story.length - 1 ? 2 : 1)));
     return this.pageTex.get(i)!;
+  }
+
+  private pageBase = new Map<number, HTMLCanvasElement>();
+  /** print onto a spread's paper (drawing in the spread's 1900 x 1000 layout), over its clean printing */
+  printOnPage(i: number, draw: (c: CanvasRenderingContext2D) => void) {
+    const tex = this.page(i);
+    const cv = tex.image as HTMLCanvasElement;
+    let base = this.pageBase.get(i);
+    if (!base) {
+      base = document.createElement('canvas');
+      base.width = cv.width; base.height = cv.height;
+      base.getContext('2d')!.drawImage(cv, 0, 0);
+      this.pageBase.set(i, base);
+    }
+    const c = cv.getContext('2d')!;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(base, 0, 0);
+    c.save();
+    c.scale(cv.width / 1900, cv.height / 1000);
+    draw(c);
+    c.restore();
+    tex.needsUpdate = true;
+    this.dirty = true;
+  }
+  /** take back anything printed on a spread */
+  clearPage(i: number) {
+    const base = this.pageBase.get(i);
+    if (!base) return;
+    const tex = this.page(i);
+    const c = (tex.image as HTMLCanvasElement).getContext('2d')!;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(base, 0, 0);
+    tex.needsUpdate = true;
+    this.dirty = true;
   }
 
   /** build a spread's pop-ups (loads its images); cached */

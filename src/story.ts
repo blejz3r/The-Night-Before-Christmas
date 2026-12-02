@@ -30,8 +30,11 @@ export interface Pop {
   crop?: [number, number];
   /** what it is called when pointed at, if not the usual name for its id (see LABELS) */
   label?: string;
-  /** drop small stray specks from the cut-out (loose dots left from cutting it out) */
-  despeck?: boolean;
+  /**
+   * clean loose islands from the cut-out: true drops small specks, 'top' only those in its upper half,
+   * 'main' keeps just the main piece (a village without its moon, clouds and stars)
+   */
+  despeck?: boolean | 'top' | 'main';
   /** cut a round disc out of the picture: centre x (of width), centre y (of height), radius (of width) */
   disc?: [number, number, number];
   enter?: Enter;
@@ -138,8 +141,8 @@ export const story: Spread[] = [
     pops: [
       // the village and its big moon across both pages, as one picture: cut down the middle at the gutter
       // so each half folds with its own page (like the pine rows on spread 3)
-      P(4, 'village-l', -1.35, -2.2, 2.75, { src: S(4, 'village'), crop: [0, 0.5] }),
-      P(4, 'village-r', 1.35, -2.2, 2.75, { src: S(4, 'village'), crop: [0.5, 1] }),
+      P(4, 'village-l', -1.6, -2.2, 3.25, { src: S(4, 'village'), crop: [0, 0.5] }),
+      P(4, 'village-r', 1.6, -2.2, 3.25, { src: S(4, 'village'), crop: [0.5, 1] }),
       P(4, 'sleigh', 3.0, -0.6, 1.25, { y: 2.1, stick: true, enter: 'flyInRight', idle: 'bob' }),
       P(4, 'tree-left', -5.05, 1.2, 2.3, { idle: 'sway' }),
       P(4, 'tree-right', 5.05, 1.2, 2.2, { idle: 'sway' }),
@@ -161,8 +164,8 @@ export const story: Spread[] = [
     fx: ['nameTags'],
     pops: [
       P(5, 'moon', 3.9, -2.95, 1.1, { y: 2.9, stick: true }),
-      // the sleeping village down the hill (the houses from spread 4's village, without its painted moon)
-      P(5, 'village', 2.5, -2.3, 2.8, { src: S(4, 'village'), crop: [0.63, 1] }),
+      // the sleeping village down the hill (spread 4's village: only its houses and hills, no moon, clouds or stars)
+      P(5, 'village', 2.5, -2.3, 2.8, { src: S(4, 'village'), crop: [0.64, 1], despeck: 'main' }),
       P(5, 'house', -2.15, -0.35, 3.7),
       // Santa, his sleigh and the whole team, landed on the roof (the team picture from spread 4)
       P(5, 'reindeer', -2.05, -0.35, 1.25, { on: 'house', y: 1.65, src: S(4, 'sleigh') }),
@@ -202,7 +205,7 @@ export const story: Spread[] = [
     ground: 'hearth',
     fx: ['soot'],
     pops: [
-      P(6, 'fireplace', -2.4, -1.65, 3.5, { despeck: true }),
+      P(6, 'fireplace', -2.4, -1.65, 3.5, { despeck: 'top' }),
       P(6, 'santa', -2.35, -1.0, 1.9, { idle: 'sway' }),
       P(6, 'tree', 4.7, -1.2, 3.3, { idle: 'sway' }),
       P(6, 'armchair', 2.25, -0.35, 1.9),
@@ -230,7 +233,7 @@ export const story: Spread[] = [
       P(7, 'santa', 2.75, -0.35, 3.3, { src: S(6, 'santa'), idle: 'breathe' }),
     ],
     steps: [
-      { focus: 'santa', zoom: 0.5, actions: ['nudge:santa@twinkled!', 'appear:father@cherry!'],
+      { focus: 'santa', zoom: 0.5, actions: ['nudge:santa@twinkled!', 'nudge:father@cherry!'],
         lines: [
           'His eyes—how they twinkled! his dimples, how merry!',
           'His cheeks were like roses, his nose like a cherry!',
@@ -257,7 +260,7 @@ export const story: Spread[] = [
     textPosition: 'bottom-left',
     ground: 'hearth',
     pops: [
-      P(8, 'fireplace', 2.9, -1.1, 3.6, { src: S(7, 'fireplace'), despeck: true }),
+      P(8, 'fireplace', 2.9, -1.1, 3.6, { src: S(7, 'fireplace'), despeck: 'top' }),
       P(8, 'santa', 3.45, -1.1, 1.5, { src: S(7, 'santa'), on: 'fireplace', y: 2.5, idle: 'breathe' }),
       P(8, 'mantel', 2.9, -1.1, 1.5, { src: S(7, 'mantel'), on: 'fireplace', y: 1.3 }),
       P(8, 'tree-left', -4.7, -0.9, 3.0, { src: S(7, 'tree-left'), idle: 'sway' }),
@@ -282,7 +285,7 @@ export const story: Spread[] = [
   },
   {
     id: 9,
-    title: 'Happy Christmas to all',
+    title: 'Merry Christmas to all',
     alt: 'Santa waves goodbye from his sleigh as eight reindeer carry him across the moon, trailing sparkling stars over a sleeping paper village.',
     textPosition: 'bottom-center',
     ground: 'snowNight',
@@ -293,8 +296,8 @@ export const story: Spread[] = [
       // a ridge of snowy pines and the sleeping village behind, across both pages (each cut at the gutter)
       P(8, 'pines-l', -3.15, -2.9, 2.1, { src: S(3, 'trees'), crop: [0, 0.5] }),
       P(8, 'pines-r', 3.15, -2.9, 2.1, { src: S(3, 'trees'), crop: [0.5, 1] }),
-      P(8, 'town-l', -0.86, -2.25, 2.6, { src: S(4, 'village'), crop: [0.02, 0.35] }),
-      P(8, 'town-r', 0.86, -2.25, 2.6, { src: S(4, 'village'), crop: [0.65, 0.98] }),
+      P(8, 'town-l', -0.86, -2.25, 2.6, { src: S(4, 'village'), crop: [0.02, 0.35], despeck: 'main' }),
+      P(8, 'town-r', 0.86, -2.25, 2.6, { src: S(4, 'village'), crop: [0.65, 0.98], despeck: 'main' }),
       P(8, 'sleigh', -3.0, -1.0, 1.6, { y: 2.05, stick: true, idle: 'bob' }),
       P(8, 'fir', -5.05, 0.9, 2.1, { src: S(4, 'tree-left'), idle: 'sway' }),
       P(8, 'tree', 3.4, 0.9, 1.6, { idle: 'sway' }),
@@ -303,8 +306,8 @@ export const story: Spread[] = [
     steps: [
       { focus: 'sleigh', lines: ['He sprang to his sleigh, to his team gave a whistle,', 'And away they all flew like the down of a thistle.'] },
       {
-        lines: ['But I heard him exclaim, ere he drove out of sight,', '“Happy Christmas to all, and to all a good-night!”'],
-        actions: ['sleigh-fly-away@drove', 'finale-script@Happy'],
+        lines: ['But I heard him exclaim, ere he drove out of sight,', '“Merry Christmas to all, and to all a good-night!”'],
+        actions: ['sleigh-fly-away@drove', 'finale-script@Merry'],
         finale: true,
       },
     ],

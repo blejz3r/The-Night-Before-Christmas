@@ -120,9 +120,9 @@ function ground(c: CanvasRenderingContext2D, sp: Spread, r: () => number) {
 }
 
 /** one printed spread (both pages) as a canvas: texture u 0..1 spans the left page then the right */
-export function paintSpread(sp: Spread, index: number, total: number): HTMLCanvasElement {
+export function paintSpread(sp: Spread, index: number, total: number, k = 1): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
-  canvas.width = 1520; canvas.height = 800;
+  canvas.width = 1520 * k; canvas.height = 800 * k;
   const c = canvas.getContext('2d')!;
   c.scale(canvas.width / W, canvas.height / H);
   const r = seeded(932 + index);

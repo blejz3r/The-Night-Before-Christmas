@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { World } from './world';
 
 /**
@@ -34,8 +36,7 @@ export class Backdrop {
     this.layers.push(back, vignette);
     document.documentElement.classList.add('has-room');
     void this.table();
-    this.candle(new THREE.Vector3(8.3, TABLE, -7.2));
-    void this.sprigs();
+    void this.objects();
     world.request();
   }
 
@@ -55,93 +56,134 @@ export class Backdrop {
     map.colorSpace = THREE.SRGBColorSpace;
     map.wrapS = map.wrapT = THREE.MirroredRepeatWrapping; // the photograph tiles without a seam
     map.anisotropy = 8;
-    const W = 120, D = 64, Z = -8; // the table runs from z = 24 (front) to z = -40 (far end)
-    map.repeat.set(W / 26, D / 14.6);
+    map.repeat.set(1 / 15, 1 / 8.4); // the top's uvs are in book units: one photograph per 15 x 8.4
     map.needsUpdate = true;
-    // the far end of the table fades away into the room beyond, with no edge
-    const a = document.createElement('canvas');
-    a.width = 4; a.height = 512;
-    const ag = a.getContext('2d')!;
-    const zAt = (z: number) => (1 - (z - (Z - D / 2)) / D) * a.height; // canvas y for a table z
-    const grd = ag.createLinearGradient(0, zAt(-11), 0, zAt(-24));
-    grd.addColorStop(0, '#fff'); grd.addColorStop(1, '#000');
-    ag.fillStyle = '#fff'; ag.fillRect(0, 0, 4, 512);
-    ag.fillStyle = grd; ag.fillRect(0, 0, 4, zAt(-11));
-    ag.fillStyle = '#000'; ag.fillRect(0, 0, 4, zAt(-24));
-    const alpha = new THREE.CanvasTexture(a);
-    const top = new THREE.Mesh(
-      new THREE.PlaneGeometry(W, D),
-      new THREE.MeshLambertMaterial({ map, alphaMap: alpha, transparent: true, depthWrite: false, color: '#8f7766' }),
-    );
-    top.rotation.x = -Math.PI / 2;
-    top.position.set(0, TABLE, Z);
-    top.renderOrder = -3;
+    // a solid walnut table with rounded corners and a thick edge, its top just under the book
+    const T = { x0: -17, x1: 19, z0: -12, z1: 7.6, r: 1.1, depth: 1.1 };
+    const shape = new THREE.Shape();
+    const { x0, x1, z0, z1, r } = T;
+    // drawn in x / -z so that, rotated flat, the shape lies the right way round
+    shape.moveTo(x0 + r, -z1);
+    shape.lineTo(x1 - r, -z1); shape.quadraticCurveTo(x1, -z1, x1, -z1 + r);
+    shape.lineTo(x1, -z0 - r); shape.quadraticCurveTo(x1, -z0, x1 - r, -z0);
+    shape.lineTo(x0 + r, -z0); shape.quadraticCurveTo(x0, -z0, x0, -z0 - r);
+    shape.lineTo(x0, -z1 + r); shape.quadraticCurveTo(x0, -z1, x0 + r, -z1);
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: T.depth, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.12, bevelSegments: 4, curveSegments: 16 });
+    geo.rotateX(-Math.PI / 2); // extrusion now runs up the y axis
+    geo.translate(0, TABLE - T.depth - 0.12, 0);
+    const top = new THREE.Mesh(geo, [
+      new THREE.MeshLambertMaterial({ map, color: '#e2c7b0' }), // the top and bottom faces
+      new THREE.MeshLambertMaterial({ color: '#3a2416' }),       // the edge all round
+    ]);
+    top.receiveShadow = false; // the book's own contact shadow lies on it already
     this.group.add(top);
     // the warm pool of light the book lies in
-    const pool = flatGlow(32, 24, 'rgba(255,186,105,.26)', 'rgba(255,170,90,0)', THREE.AdditiveBlending);
+    const pool = flatGlow(30, 22, 'rgba(255,190,110,.22)', 'rgba(255,170,90,0)', THREE.AdditiveBlending);
     pool.position.set(1.5, TABLE + 0.002, -1.2);
     pool.renderOrder = -2;
     this.group.add(pool);
     this.world.request();
   }
 
-  // ---------------------------------------------------------------- the candle
+  // ---------------------------------------------------------------- things on the table (3D models)
 
-  private candle(at: THREE.Vector3) {
-    const g = new THREE.Group();
-    g.position.copy(at);
-    const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.32, 1.7, 24), new THREE.MeshLambertMaterial({ color: '#efe3c6', emissive: '#3a2410', emissiveIntensity: 0.25 }));
-    wax.position.y = 0.85;
-    wax.castShadow = true;
-    const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.7, 0.08, 32), new THREE.MeshLambertMaterial({ color: '#b48a3e' }));
-    dish.position.y = 0.04;
-    const wick = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.14, 6), new THREE.MeshBasicMaterial({ color: '#2a1a10' }));
-    wick.position.y = 1.77;
-    g.add(dish, wax, wick);
-    const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    flame.scale.set(0.34, 0.62, 1);
-    flame.position.y = 2.06;
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,190,110,1)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 }));
-    halo.scale.set(2.6, 2.6, 1);
-    halo.position.y = 2.0;
-    g.add(halo, flame);
-    // the candle lights the table and the edge of the book, very gently
-    const light = new THREE.PointLight('#ffb36b', 2.2, 16, 1.4);
-    light.position.y = 2.1;
-    g.add(light);
-    this.group.add(g);
-    this.stops.push(this.world.onTick((_, t) => {
-      const f = 0.86 + 0.08 * Math.sin(t * 11.3) * Math.sin(t * 6.7) + 0.05 * Math.sin(t * 23.1);
-      light.intensity = 2.2 * f;
-      flame.scale.set(0.32 + 0.03 * Math.sin(t * 9.1), 0.6 * (0.94 + 0.08 * f), 1);
-      flame.position.x = 0.012 * Math.sin(t * 5.3);
-      (halo.material as THREE.SpriteMaterial).opacity = 0.42 + 0.14 * f;
-    }));
+  /** load a model, scaled so it stands `height` tall with its base on the table */
+  private async model(url: string, height: number, env: THREE.Texture, look: { env?: number; tint?: number; lie?: number } = {}) {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    const root = gltf.scene;
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const k = height / Math.max(1e-6, size.y);
+    root.scale.setScalar(k);
+    root.position.set(-((box.min.x + box.max.x) / 2) * k, -box.min.y * k, -((box.min.z + box.max.z) / 2) * k);
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = true;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats as THREE.MeshStandardMaterial[]) {
+        if (!('envMap' in mat)) continue;
+        mat.envMap = env; mat.envMapIntensity = look.env ?? 0.55;
+        if (look.tint !== undefined) mat.color.multiplyScalar(look.tint);
+        mat.needsUpdate = true;
+      }
+    });
+    const holder = new THREE.Group();
+    // laid on its side (a bauble rests on the table with its loop lying beside it)
+    const tilt = new THREE.Group();
+    tilt.add(root);
+    tilt.rotation.z = look.lie ?? 0;
+    holder.add(tilt);
+    if (look.lie) {
+      holder.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(tilt);
+      tilt.position.y -= b.min.y;
+    }
+    return { holder, size: new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3()) };
   }
 
-  // ---------------------------------------------------------------- holly and pine laid on the table
-
-  private async sprigs() {
-    const img = await load('room/sprig.webp').catch(() => null);
-    if (!img) return;
-    const map = new THREE.Texture(img);
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 8;
-    map.needsUpdate = true;
-    const lay = (x: number, z: number, size: number, turn: number, flip = false) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map, alphaTest: 0.45, color: '#d8cfc4' }));
-      m.rotation.set(-Math.PI / 2, 0, turn);
-      if (flip) m.scale.x = -1;
-      m.position.set(x, TABLE + 0.01, z);
-      // a soft shadow under it, so it lies on the wood rather than floating over it
-      const sh = flatGlow(size * 0.9, size * 0.9, 'rgba(8,4,2,.45)', 'rgba(8,4,2,0)', THREE.NormalBlending);
-      sh.position.set(x + 0.15, TABLE + 0.004, z + 0.2);
+  private async objects() {
+    // soft studio reflections, for the glass and enamel of these objects only (the book is unaffected)
+    const pmrem = new THREE.PMREMGenerator(this.world.renderer);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    const place = async (url: string, h: number, x: number, z: number, turn = 0, look: { env?: number; tint?: number; lie?: number } = {}) => {
+      const m = await this.model(url, h, env, look).catch((e) => { console.warn(e); return null; });
+      if (!m) return null;
+      m.holder.position.set(x, TABLE, z);
+      m.holder.rotation.y = turn;
+      // a soft shadow where it rests on the wood
+      const sh = flatGlow(m.size.x * 1.5 + 0.4, m.size.z * 1.5 + 0.4, 'rgba(8,4,2,.55)', 'rgba(8,4,2,0)', THREE.NormalBlending);
+      sh.position.set(x + 0.12, TABLE + 0.004, z + 0.18);
       sh.renderOrder = -1;
-      this.group.add(sh, m);
+      this.group.add(sh, m.holder);
+      this.world.request();
+      return m;
     };
-    lay(-9.2, 3.1, 4.6, 0.5);
-    lay(11.2, -3.6, 4.2, -2.3, true);
-    this.world.request();
+    const candle = await place('room/models/candle.glb', 2.5, 7.6, -7.6, -0.5);
+    if (candle) this.flame(candle.holder, candle.size.y);
+    // (an ornament's height includes its hanging loop, about half again the ball)
+    await place('room/models/ornament.glb', 2.3, -9.0, 2.8, 0.5, { lie: 1.45 });
+    await place('room/models/ornament.glb', 1.7, -7.0, 4.6, 2.3, { lie: 1.5 });
+    await place('room/models/pinecones.glb', 1.15, -10.6, -2.2, 0.4, { env: 0.2, tint: 0.62 });
+  }
+
+  /** a living flame on the candle, and the warm light it throws on the table and the book's edge */
+  private flame(holder: THREE.Object3D, top: number) {
+    // the wick stands a little off centre in this candle holder model: found from the model's top
+    holder.updateMatrixWorld(true);
+    let tip = new THREE.Vector3(0, top, 0);
+    let best = -Infinity;
+    const box = new THREE.Box3();
+    holder.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      box.setFromObject(m);
+      if (box.max.y > best) {
+        best = box.max.y;
+        tip = holder.worldToLocal(new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2));
+      }
+    });
+    const g = new THREE.Group();
+    g.position.copy(tip);
+    holder.add(g);
+    const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    flame.scale.set(0.3, 0.55, 1);
+    flame.position.y = 0.24;
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,190,110,1)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5 }));
+    halo.scale.set(2.4, 2.4, 1);
+    halo.position.y = 0.2;
+    g.add(halo, flame);
+    const light = new THREE.PointLight('#ffb36b', 2.4, 16, 1.4);
+    light.position.y = 0.3;
+    g.add(light);
+    this.stops.push(this.world.onTick((_, t) => {
+      const f = 0.86 + 0.08 * Math.sin(t * 11.3) * Math.sin(t * 6.7) + 0.05 * Math.sin(t * 23.1);
+      light.intensity = 2.4 * f;
+      flame.scale.set(0.28 + 0.03 * Math.sin(t * 9.1), 0.54 * (0.94 + 0.08 * f), 1);
+      flame.position.x = 0.012 * Math.sin(t * 5.3);
+      (halo.material as THREE.SpriteMaterial).opacity = 0.38 + 0.14 * f;
+    }));
   }
 }
 

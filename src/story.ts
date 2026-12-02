@@ -39,13 +39,18 @@ export interface Pop {
   disc?: [number, number, number];
   enter?: Enter;
   idle?: Idle;
+  /**
+   * named points on the picture, as fractions of the source image (x of its width, y of its height):
+   * the reindeer's antlers (where the name tags hang from), Santa's eyes, nose and cheeks (life.ts 'face:')
+   */
+  marks?: Record<string, [number, number][]>;
 }
 
 export interface Step {
   lines: string[];
   /** the camera leans in on this pop-up while the step is read (omit for the whole spread) */
   focus?: string;
-  /** how far the camera leans in on the focus, 0..1 (default 1: all the way) */
+  /** how far the camera leans in on the focus, 0..1 (default 1: all the way); past 1 it comes closer still */
   zoom?: number;
   /**
    * moments fired when the step is revealed: named ones (see life.ts) or generic
@@ -167,8 +172,14 @@ export const story: Spread[] = [
       // the sleeping village down the hill (spread 4's village: only its houses and hills, no moon, clouds or stars)
       P(5, 'village', 2.5, -2.3, 2.8, { src: S(4, 'village'), crop: [0.64, 1], despeck: 'main' }),
       P(5, 'house', -2.15, -0.35, 3.7),
-      // Santa, his sleigh and the whole team, landed on the roof (the team picture from spread 4)
-      P(5, 'reindeer', -2.05, -0.35, 1.25, { on: 'house', y: 1.65, src: S(4, 'sleigh') }),
+      // landed on the roof: the sleigh full of toys, and its eight reindeer standing in a line ahead of it,
+      // facing the way they will fly. Eight reindeer for the poem's eight names, Dasher at the front.
+      P(5, 'sleigh', -3.35, -0.35, 0.7, { on: 'house', y: 1.62 }),
+      P(5, 'reindeer', -1.75, -0.35, 0.84, { on: 'house', y: 1.62, marks: {
+        // antlers, in the order the names are called: Dasher (front, on the right) back to Blitzen
+        antlers: [[0.951, 0.076], [0.824, 0.098], [0.717, 0.098], [0.613, 0.086],
+          [0.502, 0.107], [0.369, 0.138], [0.236, 0.153], [0.119, 0.159]],
+      } }),
       P(5, 'tree', 4.3, 1.35, 1.45, { idle: 'sway' }),
       // the sleigh's sack of toys, set down in the snow by the porch
       P(5, 'toys', 1.85, 1.75, 0.72, { src: S(6, 'gifts') }),
@@ -193,7 +204,7 @@ export const story: Spread[] = [
           'And then, in a twinkling, I heard on the roof',
           'The prancing and pawing of each little hoof.',
         ],
-        actions: ['appear:toys@toys,', 'reindeer-hop@prancing'],
+        actions: ['nudge:sleigh@sleigh', 'appear:toys@toys,', 'reindeer-hop@prancing'],
       },
     ],
   },
@@ -230,10 +241,29 @@ export const story: Spread[] = [
       P(7, 'father', -2.75, -0.65, 1.0, { src: S(3, 'father'), on: 'armchair', y: 1.25, label: 'and I laughed when I saw him' }),
       P(7, 'gifts', -3.1, 1.55, 0.85, { src: S(6, 'gifts') }),
       // St. Nick himself, close and large: the poem stops here to look at him
-      P(7, 'santa', 2.75, -0.35, 3.3, { src: S(6, 'santa'), idle: 'breathe' }),
+      P(7, 'santa', 2.75, -0.35, 3.3, { src: S(6, 'santa'), idle: 'breathe', marks: {
+        // what the poem looks at, feature by feature (two points for a pair, left then right)
+        eyes: [[0.315, 0.342], [0.407, 0.317]],
+        dimples: [[0.281, 0.391], [0.473, 0.355]],
+        cheeks: [[0.294, 0.373], [0.449, 0.335]],
+        nose: [[0.357, 0.36]],
+        // the smile, from corner to corner
+        mouth: [[0.352, 0.418], [0.428, 0.402]],
+        beard: [[0.378, 0.52]],
+        // the right corner of the mouth, where the pipe is held
+        pipe: [[0.425, 0.405]],
+        head: [[0.39, 0.3]],
+        // the smoke's wreath rings his hat: its front passes over the fur brim, its back above the crown
+        wreath: [[0.4, 0.2]],
+        face: [[0.375, 0.37]],
+        belly: [[0.47, 0.69]],
+      } }),
     ],
     steps: [
-      { focus: 'santa', zoom: 0.5, actions: ['nudge:santa@twinkled!', 'nudge:father@cherry!'],
+      { focus: 'santa.face', zoom: 1.3,
+        // the poem looks at him feature by feature, and each one answers as it is named
+        actions: ['face:eyes@twinkled!', 'face:dimples@dimples', 'face:cheeks@roses', 'face:nose@cherry!',
+          'face:mouth@bow', 'face:beard@snow', 'face:pipe@pipe', 'face:smoke@smoke'],
         lines: [
           'His eyes—how they twinkled! his dimples, how merry!',
           'His cheeks were like roses, his nose like a cherry!',
@@ -243,7 +273,9 @@ export const story: Spread[] = [
           'And the smoke it encircled his head like a wreath;',
         ],
       },
-      { focus: 'santa+father', zoom: 0.3, actions: ['jiggle:santa@shook', 'giggle:father@laughed#2'],
+      { focus: 'santa+father', zoom: 0.3,
+        actions: ['face:glow@face', 'face:jelly@shook', 'face:jelly@jelly', 'face:plump@plump', 'face:elf@elf',
+          'giggle:father@laughed#2'],
         lines: [
           'He had a broad face and a little round belly,',
           'That shook when he laughed, like a bowl full of jelly.',

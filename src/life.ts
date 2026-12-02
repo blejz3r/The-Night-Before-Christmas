@@ -1,7 +1,7 @@
 import gsap from 'gsap';
 import * as THREE from 'three';
 import type { Sound } from './audio';
-import type { Piece, SceneSet, World } from './world';
+import { pointOn, type Piece, type SceneSet, type World } from './world';
 
 /**
  * What happens on a spread once its pages have landed: special entrances, the named actions
@@ -34,7 +34,62 @@ function starTex() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-let SNOW: THREE.Texture, STAR: THREE.Texture;
+/** a long thin four-pointed glint, the kind that flashes in a twinkling eye */
+function glintTex() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const halo = g.createRadialGradient(64, 64, 0, 64, 64, 30);
+  halo.addColorStop(0, 'rgba(255,250,230,1)'); halo.addColorStop(1, 'rgba(255,240,200,0)');
+  g.fillStyle = halo; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#fffbe9';
+  for (const [dx, dy, len, wid] of [[1, 0, 62, 5], [0, 1, 62, 5], [0.707, 0.707, 26, 3], [0.707, -0.707, 26, 3]]) {
+    g.beginPath();
+    g.moveTo(64 + dx * len, 64 + dy * len);
+    g.lineTo(64 - dy * wid, 64 + dx * wid);
+    g.lineTo(64 - dx * len, 64 - dy * len);
+    g.lineTo(64 + dy * wid, 64 - dx * wid);
+    g.closePath(); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+/** a little cut-paper pipe (the picture of St. Nick has none): stem to the left, bowl up on the right */
+function pipeTex() {
+  const c = document.createElement('canvas');
+  c.width = 320; c.height = 200;
+  const g = c.getContext('2d')!;
+  const shape = (ctx: CanvasRenderingContext2D) => {
+    ctx.beginPath();
+    // stem: from the mouth end (left) curving gently down to the bowl
+    ctx.moveTo(14, 70); ctx.quadraticCurveTo(120, 96, 196, 120);
+    ctx.lineTo(196, 140); ctx.quadraticCurveTo(116, 118, 12, 86); ctx.closePath();
+    ctx.moveTo(176, 72); // bowl
+    ctx.lineTo(276, 72); ctx.quadraticCurveTo(282, 176, 228, 180); ctx.quadraticCurveTo(178, 178, 176, 72); ctx.closePath();
+  };
+  // the cream die-cut edge, then the paper itself
+  g.save(); g.strokeStyle = '#f4ead3'; g.lineWidth = 16; g.lineJoin = 'round'; shape(g); g.stroke(); g.fillStyle = '#f4ead3'; g.fill(); g.restore();
+  const wood = g.createLinearGradient(0, 70, 0, 180);
+  wood.addColorStop(0, '#8a5530'); wood.addColorStop(0.6, '#6b3d1f'); wood.addColorStop(1, '#4a2914');
+  g.fillStyle = wood; shape(g); g.fill();
+  // a dark mouthpiece, the rim of the bowl and the ember inside it
+  g.fillStyle = '#2a1a10'; g.beginPath(); g.moveTo(12, 70); g.lineTo(38, 75); g.lineTo(37, 92); g.lineTo(11, 86); g.closePath(); g.fill();
+  g.fillStyle = '#3a2112'; g.fillRect(176, 70, 100, 12);
+  g.fillStyle = '#ff8a2a'; g.beginPath(); g.ellipse(226, 74, 40, 6, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(255,220,150,.9)'; g.beginPath(); g.ellipse(220, 73, 18, 3, 0, 0, Math.PI * 2); g.fill();
+  // a soft highlight along the top of the stem and bowl, like light on felt
+  g.strokeStyle = 'rgba(255,214,170,.35)'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(40, 76); g.quadraticCurveTo(120, 98, 190, 120); g.stroke();
+  g.beginPath(); g.moveTo(186, 90); g.quadraticCurveTo(190, 160, 222, 170); g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+let SNOW: THREE.Texture, STAR: THREE.Texture, GLINT: THREE.Texture, PIPE: THREE.Texture;
+const GLOWS = new Map<string, THREE.Texture>();
+const glow = (color: string) => { let t = GLOWS.get(color); if (!t) { t = dot(color); GLOWS.set(color, t); } return t; };
 
 interface Particle { s: THREE.Sprite | THREE.Mesh; v: THREE.Vector3; life: number; max: number; spin: number }
 
@@ -61,6 +116,9 @@ export class SpreadLife {
         a.visible = true;
       }
       for (const m of p.mats) { gsap.killTweensOf(m); m.opacity = 1; m.transparent = false; m.depthWrite = true; }
+    }
+    for (const p of set.pieces.values()) for (const n of p.idles) {
+      for (const ch of [...n.children]) if (ch.userData.fx) { gsap.killTweensOf(ch.scale); gsap.killTweensOf(ch.position); n.remove(ch); }
     }
     for (const t of set.tags) { gsap.killTweensOf(t.scale); t.scale.setScalar(0.001); }
     world.clearPage(set.index);
@@ -148,6 +206,7 @@ export class SpreadLife {
 
   dispose() {
     this.finaleTween?.progress(1).kill(); // a page turned mid-writing keeps its words whole
+    this.loops.forEach((l) => l.kill());
     this.leave();
     this.particleStop?.();
     this.particles.forEach((q) => this.group.remove(q.s));
@@ -409,12 +468,20 @@ export class SpreadLife {
 
   /** world-space centre of a pop-up, for the camera to lean in on */
   focusPoint(id: string) {
-    // 'a+b' frames the point between two pop-ups (the village halves, Santa and the narrator)
-    const ps = id.split('+').map((k) => this.set.pieces.get(k)).filter((p): p is Piece => !!p);
-    if (!ps.length) return null;
+    // 'a+b' frames the point between two pop-ups (the village halves, Santa and the narrator);
+    // 'santa.face' looks at one of a pop-up's marked points instead of its middle
     const v = new THREE.Vector3(), w = new THREE.Vector3();
-    for (const p of ps) { p.marker.getWorldPosition(w); v.add(w); }
-    return v.divideScalar(ps.length);
+    let n = 0;
+    for (const key of id.split('+')) {
+      const [pid, mark] = key.split('.');
+      const p = this.set.pieces.get(pid);
+      if (!p) continue;
+      const m = mark ? p.pop.marks?.[mark]?.[0] : undefined;
+      if (m) w.copy(pointOn(p, m[0], m[1], 0)).applyMatrix4(p.idles[0].matrixWorld);
+      else p.marker.getWorldPosition(w);
+      v.add(w); n++;
+    }
+    return n ? v.divideScalar(n) : null;
   }
 
   /** a few little paper stars bursting from a point */
@@ -449,6 +516,284 @@ export class SpreadLife {
     }
   }
 
+  // ---------------- St. Nick, looked at feature by feature (spread 7)
+
+  /** endless little tweens (the ember in the pipe): killed when the page goes */
+  private loops: gsap.core.Tween[] = [];
+
+  /** a flat glowing card laid on a pop-up, riding (and folding) with it */
+  private patch(p: Piece, tex: THREE.Texture, w: number, h: number, at: THREE.Vector3, add = true, opacity = 0) {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity, fog: false,
+        blending: add ? THREE.AdditiveBlending : THREE.NormalBlending }),
+    );
+    m.position.copy(at);
+    m.renderOrder = 4;
+    m.userData.fx = true;
+    p.idles[0].add(m);
+    return m;
+  }
+  private drop(m: THREE.Mesh) {
+    (m.material as THREE.Material).dispose();
+    m.geometry.dispose();
+    m.parent?.remove(m);
+  }
+  /** fade a patch in, hold, fade out and throw it away */
+  private flash(m: THREE.Mesh, peak: number, inT: number, hold: number, outT: number, delay = 0) {
+    const mat = m.material as THREE.MeshBasicMaterial;
+    return gsap.timeline({ delay, onComplete: () => this.drop(m) })
+      .to(mat, { opacity: peak, duration: inT, ease: 'power2.out' })
+      .to(mat, { opacity: 0, duration: outT, ease: 'power1.inOut' }, inT + hold);
+  }
+
+  private face(what: string, instant: boolean, undo: boolean) {
+    const p = this.set.pieces.get('santa');
+    const marks = p?.pop.marks;
+    if (!p || !marks) return;
+    GLINT ??= glintTex();
+    const at = (k: string, i = 0, z = 0.04) => { const m = marks[k]?.[i]; return m ? pointOn(p, m[0], m[1], z) : null; };
+    const W = p.w; // every size here is a share of the picture, so it fits however big he stands
+
+    if (what === 'pipe') {
+      // the stump of a pipe, held tight in his teeth: it pops in at the corner of his mouth and stays
+      const a = at('pipe', 0, 0.05);
+      if (!a || undo) { for (const ch of [...p.idles[0].children]) if (ch.userData.pipe) p.idles[0].remove(ch); return; }
+      if (p.idles[0].children.some((ch) => ch.userData.pipe)) return;
+      PIPE ??= pipeTex();
+      const pw = W * 0.2, ph = pw * (200 / 320);
+      const pivot = new THREE.Group();
+      pivot.position.copy(a);
+      pivot.userData.fx = true; pivot.userData.pipe = true;
+      p.idles[0].add(pivot);
+      const pipe = this.patch(p, PIPE, pw, ph, new THREE.Vector3(pw * 0.46, -ph * 0.05, 0), false, 1);
+      pivot.add(pipe); // the stem's end sits in his mouth: the pipe turns about it
+      const ember = this.patch(p, glow('rgba(255,150,60,1)'), pw * 0.34, pw * 0.34, new THREE.Vector3(pw * 0.7, ph * 0.29, 0.01), true, 0.6);
+      pivot.add(ember);
+      this.loops.push(gsap.to(ember.material, { opacity: 0.25, duration: 0.9, ease: 'sine.inOut', yoyo: true, repeat: -1 }));
+      pivot.userData.bowl = new THREE.Vector3(pw * 0.7, ph * 0.33, 0);
+      if (instant || this.reduced()) return;
+      gsap.fromTo(pivot.scale, { x: 0.01, y: 0.01, z: 1 }, { x: 1, y: 1, duration: 0.55, ease: 'back.out(2.4)' });
+      gsap.fromTo(pivot.rotation, { z: -0.6 }, { z: 0, duration: 0.9, ease: 'elastic.out(1.1,0.45)' });
+      this.sound.fwip();
+      return;
+    }
+    if (undo || instant || this.reduced()) return;
+
+    switch (what) {
+      case 'eyes': {
+        // his eyes, how they twinkled: a warm catch-light, then glints flash and turn on each eye
+        for (let i = 0; i < 2; i++) {
+          const e = at('eyes', i);
+          if (!e) continue;
+          // a catch-light on the pupil (small: his eyes are little dots), then the glints
+          this.flash(this.patch(p, glow('rgba(255,244,214,1)'), W * 0.03, W * 0.03, e.clone().add(new THREE.Vector3(W * 0.004, W * 0.004, 0))), 0.55, 0.2, 1.2, 0.6);
+          [0, 0.42, 1.05].forEach((d, k) => {
+            const sz = W * (k === 1 ? 0.035 : 0.06);
+            const g = this.patch(p, GLINT, sz, sz,
+              e.clone().add(new THREE.Vector3(W * (k === 1 ? 0.016 : 0.006), W * (k === 1 ? 0.016 : 0.007), 0.01)), true, 0.9);
+            g.scale.setScalar(0.01);
+            gsap.timeline({ delay: d + i * 0.08, onComplete: () => this.drop(g) })
+              .to(g.scale, { x: 1, y: 1, duration: 0.22, ease: 'back.out(3)' })
+              .to(g.rotation, { z: Math.PI / 4, duration: 0.6, ease: 'sine.inOut' }, 0)
+              .to(g.scale, { x: 0.01, y: 0.01, duration: 0.3, ease: 'power2.in' }, 0.36);
+          });
+        }
+        this.sound.bells(2);
+        break;
+      }
+      case 'dimples': {
+        // his dimples, how merry: two quick little stars where his smile creases
+        for (let i = 0; i < 2; i++) {
+          const d = at('dimples', i);
+          if (!d) continue;
+          const s = this.patch(p, STAR, W * 0.05, W * 0.05, d, true, 1);
+          s.scale.setScalar(0.01);
+          gsap.timeline({ delay: i * 0.12, onComplete: () => this.drop(s) })
+            .to(s.scale, { x: 1, y: 1, duration: 0.24, ease: 'back.out(3)' })
+            .to(s.rotation, { z: 1.2, duration: 0.7 }, 0)
+            .to(s.scale, { x: 0.01, y: 0.01, duration: 0.3 }, 0.45);
+        }
+        break;
+      }
+      case 'cheeks': {
+        // cheeks like roses: they bloom pink, breathe twice and slowly cool
+        for (let i = 0; i < 2; i++) {
+          const c = at('cheeks', i, 0.035);
+          if (!c) continue;
+          const r = this.patch(p, glow('rgba(255,96,120,1)'), W * 0.15, W * 0.12, c, false);
+          this.flash(r, 0.45, 0.6, 2.4, 1.4, i * 0.1);
+          gsap.fromTo(r.scale, { x: 0.7, y: 0.7 }, { x: 1.1, y: 1.1, duration: 0.7, ease: 'sine.inOut', yoyo: true, repeat: 3, delay: i * 0.1 });
+          const shine = this.patch(p, glow('rgba(255,190,200,1)'), W * 0.07, W * 0.05, c.clone().add(new THREE.Vector3(-W * 0.012, W * 0.012, 0.005)));
+          this.flash(shine, 0.35, 0.6, 2.2, 1.2, i * 0.1 + 0.15);
+        }
+        break;
+      }
+      case 'nose': {
+        // his nose like a cherry: it lights up red with a bright shine, like a polished cherry
+        const n = at('nose');
+        if (!n) break;
+        // painted cherry-red over the nose (not added light: that would wash it out to white), in a red halo
+        const halo = this.patch(p, glow('rgba(255,60,60,1)'), W * 0.17, W * 0.17, n.clone().setZ(0.035));
+        this.flash(halo, 0.4, 0.25, 1.6, 1.2);
+        const r = this.patch(p, glow('rgba(214,22,40,1)'), W * 0.085, W * 0.085, n, false);
+        this.flash(r, 0.78, 0.2, 1.8, 1.2);
+        gsap.timeline().fromTo(r.scale, { x: 0.4, y: 0.4 }, { x: 1.25, y: 1.25, duration: 0.25, ease: 'back.out(2.5)' })
+          .to(r.scale, { x: 1, y: 1, duration: 0.5, ease: 'sine.inOut' });
+        const hl = this.patch(p, glow('rgba(255,255,255,1)'), W * 0.022, W * 0.016, n.clone().add(new THREE.Vector3(-W * 0.01, W * 0.011, 0.01)));
+        this.flash(hl, 0.95, 0.15, 1.9, 1, 0.12);
+        this.sound.fwip();
+        break;
+      }
+      case 'mouth': {
+        // his droll little mouth drawn up like a bow: a line of gold light draws the smile, corner to corner
+        const a = at('mouth', 0), b = at('mouth', 1);
+        if (!a || !b) break;
+        const mid = a.clone().lerp(b, 0.5).add(new THREE.Vector3(0, -W * 0.022, 0)); // a smile dips in the middle
+        const n = 16;
+        for (let k = 0; k <= n; k++) {
+          const t = k / n;
+          const pt = a.clone().multiplyScalar((1 - t) ** 2).add(mid.clone().multiplyScalar(2 * t * (1 - t))).add(b.clone().multiplyScalar(t * t));
+          pt.z = 0.045;
+          // gold ink (painted, so it stays gold on the white of his whiskers) with a little light around it
+          const d = this.patch(p, glow('rgba(236,170,40,1)'), W * 0.018, W * 0.018, pt, false);
+          this.flash(d, 0.95, 0.1, 0.8, 0.6, k * 0.035);
+          const l = this.patch(p, glow('rgba(255,206,110,1)'), W * 0.04, W * 0.04, pt.clone().setZ(0.04));
+          this.flash(l, 0.45, 0.12, 0.6, 0.6, k * 0.035);
+        }
+        for (const end of [a, b]) {
+          const s = this.patch(p, STAR, W * 0.045, W * 0.045, end.clone().setZ(0.05), true, 1);
+          s.scale.setScalar(0.01);
+          gsap.timeline({ delay: end === a ? 0 : n * 0.035, onComplete: () => this.drop(s) })
+            .to(s.scale, { x: 1, y: 1, duration: 0.2, ease: 'back.out(3)' })
+            .to(s.scale, { x: 0.01, y: 0.01, duration: 0.35 }, 0.4);
+        }
+        break;
+      }
+      case 'beard': {
+        // the beard on his chin as white as the snow: it brightens, and a few flakes drift down over it
+        const b = at('beard', 0, 0.03);
+        if (!b) break;
+        this.flash(this.patch(p, glow('rgba(255,255,255,1)'), W * 0.36, W * 0.36, b), 0.32, 0.6, 1.6, 1.2);
+        for (let k = 0; k < 22; k++) {
+          const f = this.patch(p, SNOW, 1, 1, b.clone().add(new THREE.Vector3((Math.random() - 0.5) * W * 0.32, W * (0.1 + Math.random() * 0.08), 0.06)), false);
+          f.scale.setScalar(W * (0.012 + Math.random() * 0.014));
+          const fall = W * (0.2 + Math.random() * 0.12), dur = 2 + Math.random() * 1.2, d = Math.random() * 1.2;
+          gsap.to(f.position, { y: f.position.y - fall, duration: dur, delay: d, ease: 'none' });
+          gsap.to(f.position, { x: f.position.x + (Math.random() - 0.5) * W * 0.05, duration: dur / 2, delay: d, ease: 'sine.inOut', yoyo: true, repeat: 1 });
+          this.flash(f, 0.95, 0.4, dur - 0.9, 0.5, d);
+        }
+        break;
+      }
+      case 'smoke': this.wreath(p, W); break;
+      case 'glow': {
+        // a broad face: a warm firelit glow comes up behind it
+        const f = at('face', 0, 0.02);
+        if (f) this.flash(this.patch(p, glow('rgba(255,196,120,1)'), W * 0.55, W * 0.5, f), 0.45, 0.6, 1.2, 1.4);
+        break;
+      }
+      case 'jelly': {
+        // the little round belly that shook when he laughed, like a bowl full of jelly
+        for (const a of p.acts) {
+          gsap.killTweensOf(a.scale);
+          const tl = gsap.timeline();
+          [[1.07, 0.93], [0.95, 1.05], [1.045, 0.96], [0.97, 1.03], [1.02, 0.985], [1, 1]].forEach(([x, y], k) =>
+            tl.to(a.scale, { x, y, duration: k === 0 ? 0.09 : 0.13, ease: 'sine.inOut' }));
+        }
+        const b = at('belly', 0, 0.05);
+        if (b) this.sparkLocal(p, b, 8, W);
+        this.sound.fwip();
+        break;
+      }
+      case 'plump': {
+        // chubby and plump: a squash, a little hop and a squashy landing
+        for (const a of p.acts) {
+          gsap.killTweensOf(a.scale); gsap.killTweensOf(a.position);
+          gsap.timeline()
+            .to(a.scale, { x: 1.08, y: 0.9, duration: 0.12, ease: 'power2.out' })
+            .to(a.scale, { x: 0.95, y: 1.07, duration: 0.18, ease: 'power2.out' })
+            .to(a.position, { y: 0.28, duration: 0.24, ease: 'power2.out' }, '<')
+            .to(a.position, { y: 0, duration: 0.22, ease: 'power2.in' })
+            .to(a.scale, { x: 1.07, y: 0.92, duration: 0.08 })
+            .to(a.scale, { x: 1, y: 1, duration: 0.7, ease: 'elastic.out(1.1,0.35)' });
+        }
+        gsap.delayedCall(0.66, () => this.sound.thump());
+        break;
+      }
+      case 'elf': {
+        // a right jolly old elf: a burst of little stars around him
+        const h = at('head', 0, 0.06);
+        if (h) { this.sparkLocal(p, h, 14, W * 1.6); gsap.delayedCall(0.25, () => this.sparkLocal(p, h, 10, W * 2.2)); }
+        this.sound.bells(3);
+        break;
+      }
+    }
+  }
+
+  /** little stars bursting from a point on a card, flying outward in its plane */
+  private sparkLocal(p: Piece, at: THREE.Vector3, n: number, spread: number) {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.4;
+      const s = this.patch(p, STAR, spread * 0.03, spread * 0.03, at.clone(), true, 1);
+      const r = spread * (0.12 + Math.random() * 0.1);
+      gsap.to(s.position, { x: at.x + Math.cos(a) * r, y: at.y + Math.sin(a) * r * 0.8 + spread * 0.03, duration: 0.9, ease: 'power2.out' });
+      gsap.to(s.rotation, { z: 2, duration: 0.9 });
+      gsap.to(s.material, { opacity: 0, duration: 0.5, delay: 0.45, onComplete: () => this.drop(s) });
+    }
+  }
+
+  /**
+   * And the smoke it encircled his head like a wreath: puffs curl up out of the pipe's bowl and join a
+   * ring that turns around his head, passing behind it (the card hides them) and in front of it, then
+   * the ring loosens, rises and melts away.
+   */
+  private wreath(p: Piece, W: number) {
+    const pivot = p.idles[0].children.find((ch) => ch.userData.pipe);
+    const head = p.pop.marks?.wreath?.[0] ?? p.pop.marks?.head?.[0];
+    if (!head) return;
+    const c = pointOn(p, head[0], head[1], 0);
+    const from = pivot ? pivot.position.clone().add((pivot.userData.bowl as THREE.Vector3 | undefined) ?? new THREE.Vector3()) : c.clone();
+    // seen from a little above, the ring's front dips (over the brim) and its back rises (above the crown)
+    const rx = W * 0.25, ry = W * 0.07, rz = W * 0.16, cy = c.y;
+    const N = 30, stagger = 0.075, travel = 0.8, spin = 1.15; // radians a second
+    const tex = glow('rgba(238,234,228,1)');
+    const puffs = Array.from({ length: N }, (_, i) => {
+      const m = this.patch(p, tex, 1, 1, from.clone(), false);
+      m.renderOrder = 3;
+      return { m, born: i * stagger, size: W * (0.04 + Math.random() * 0.03), wob: Math.random() * 6 };
+    });
+    const enter = -0.5; // where the stream meets the ring: front right, by the pipe
+    const ringAt = (th: number, grow: number) => new THREE.Vector3(
+      c.x + Math.cos(th) * rx * grow, cy - Math.sin(th) * ry * grow + (grow - 1) * W * 0.25, 0.02 + Math.sin(th) * rz * grow);
+    let t = 0;
+    const life = N * stagger + travel + 3.4, fadeAt = life - 1.6;
+    const stop = this.world.onTick((dt) => {
+      t += dt;
+      const grow = t > fadeAt ? 1 + (t - fadeAt) * 0.12 : 1;
+      for (const q of puffs) {
+        const u = t - q.born;
+        const mat = q.m.material as THREE.MeshBasicMaterial;
+        if (u < 0) { mat.opacity = 0; continue; }
+        // a puff's place on the ring keeps its spacing in the stream: the ring fills like a snake
+        const th = enter - q.born * spin * 1.0 + Math.max(0, u - travel) * spin;
+        const onRing = ringAt(th, grow);
+        if (u < travel) {
+          const k = u / travel, e = k * k * (3 - 2 * k);
+          const lift = new THREE.Vector3(0, Math.sin(k * Math.PI) * W * 0.06, 0);
+          q.m.position.copy(from).lerp(ringAt(enter - q.born * spin, 1), e).add(lift);
+        } else q.m.position.copy(onRing);
+        q.m.position.y += Math.sin(t * 2 + q.wob) * W * 0.006;
+        const s = q.size * (0.5 + Math.min(1, u / travel) * 0.7) * grow;
+        q.m.scale.set(s * 1.25, s, 1);
+        const fade = t > fadeAt ? Math.max(0, 1 - (t - fadeAt) / 1.6) : 1;
+        mat.opacity = Math.min(1, u * 3) * 0.5 * fade;
+      }
+      if (t >= life) end();
+    });
+    const end = () => { stop(); puffs.forEach((q) => this.drop(q.m)); this.fxStop = this.fxStop.filter((f) => f !== end); };
+    this.fxStop.push(end);
+  }
+
   private act(name: string, instant: boolean, undo: boolean) {
     const done = <T extends gsap.core.Animation>(a: T) => { if (instant) a.progress(1); return a; };
     const [kind, id] = name.split(':');
@@ -479,6 +824,10 @@ export class SpreadLife {
       this.sparkAt(at, 10);
       this.sound.bells(1);
       window.dispatchEvent(new CustomEvent('book:look', { detail: { x: at.x, y: at.y, z: at.z, last: Number(id) === this.set.tags.length - 1 } }));
+      return;
+    }
+    if (kind === 'face') {
+      this.face(id, instant, undo);
       return;
     }
     if (kind === 'drop') {

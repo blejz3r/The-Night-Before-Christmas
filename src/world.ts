@@ -242,6 +242,23 @@ export interface Piece {
   marker: THREE.Object3D;
   /** the die-cut margin around the picture, as fractions of the card's width and height */
   pad: [number, number];
+  /** how much of the picture's height is drawn (a standing card is cut off below its lowest painted pixel) */
+  keep: number;
+}
+
+/**
+ * A point on a pop-up's picture, given as fractions of the source image (0,0 top left, 1,1 bottom right),
+ * in the space of the piece's first idle node: anything added there rides, bends and folds with the card.
+ */
+export function pointOn(p: Piece, fx: number, fy: number, z = 0.03) {
+  const [px, py] = p.pad;
+  const lift = p.pop.on ? 0 : p.pop.y ?? 0;
+  const dx = p.pop.on ? 0 : p.pop.x - (p.parts[0]?.x0 ?? p.pop.x);
+  return new THREE.Vector3(
+    dx - p.w / 2 + p.w * (px + fx * (1 - 2 * px)),
+    lift + p.h * (1 - py - (fy / p.keep) * (1 - 2 * py)),
+    z,
+  );
 }
 
 export class SceneSet {
@@ -268,7 +285,7 @@ export class SceneSet {
       const h = pop.h * keep * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
-      const piece: Piece = { pop, w, h, parts: [], acts: [], idles: [], mats: [], marker: new THREE.Object3D(), pad: [padY / aspect, padY] };
+      const piece: Piece = { pop, w, h, parts: [], acts: [], idles: [], mats: [], marker: new THREE.Object3D(), pad: [padY / aspect, padY], keep };
       const host = pop.on ? this.pieces.get(pop.on) : undefined;
       if (pop.on && !host) continue; // its host never loaded
 
@@ -430,25 +447,18 @@ export class SceneSet {
   }
 
   /**
-   * The team's name tags, each on a string rising from its own reindeer's antlers. The team picture
-   * (spread 4's sleigh) has a lead pair and then three pairs, one reindeer of each pair running low
-   * and one high: the poem's names go to them front to back. Neighbouring tags alternate between two
-   * heights, so tags of reindeer that run close together never cover one another.
+   * The team's name tags, each on a string rising from its own reindeer's antlers. The team stands in a
+   * line on the roof facing right, so the poem's names go to them front to back (Dasher leads, on the
+   * right). The antler points are marked on the reindeer pop-up in story.ts. Neighbouring tags alternate
+   * between two heights, so tags of reindeer standing close together never cover one another.
    */
   private buildTags() {
     const r = this.pieces.get('reindeer');
-    if (!r) return;
+    const antlers = r?.pop.marks?.antlers;
+    if (!r || !antlers) return;
     const idle = r.idles[0];
-    // where each named reindeer's antlers are in the picture (fractions of its width and height)
-    const antlers: [number, number][] = [
-      [0.03, 0.06], [0.1, 0.05],   // Dasher, Dancer: the lead pair
-      [0.25, 0.28], [0.31, 0.1],   // Prancer (low), Vixen (high)
-      [0.405, 0.38], [0.45, 0.09], // Comet (low), Cupid (high)
-      [0.555, 0.46], [0.6, 0.07],  // Donder (low), Blitzen (high)
-    ];
-    const [px, py] = r.pad;
-    const at = (fx: number, fy: number) => new THREE.Vector2(-r.w / 2 + r.w * (px + fx * (1 - 2 * px)), r.h * (1 - py - fy * (1 - 2 * py)));
     REINDEER.forEach((name, i) => {
+      if (!antlers[i]) return;
       const c = document.createElement('canvas');
       c.width = 256; c.height = 96;
       const g = c.getContext('2d')!;
@@ -457,7 +467,7 @@ export class SceneSet {
       g.fillStyle = '#a4202c'; g.font = '46px "IM Fell English", Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(name, 128, 50);
       const tex = canvasTex(c);
-      const a = at(...antlers[i]);
+      const a = pointOn(r, ...antlers[i]);
       const tagY = r.h + (i % 2 ? 0.62 : 0.3); // two tiers of tags above the team
       const len = Math.max(0.12, tagY - a.y);
       const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.19), new THREE.MeshLambertMaterial({ map: tex }));
@@ -921,10 +931,11 @@ export class World {
     const angle = base + this.closed * (1 - base) + this.pitch;
     const baseY = (aspect < 1 ? 0.9 : 1.25) * (1 - this.closed);
     // each verse step moves the camera in close on what it is about (a wide shot opens every spread)
-    const k = this.focus.k * (1 - this.closed);
-    const cx = targetX + (this.focus.x - targetX) * k;
-    const cy = baseY + (this.focus.y - baseY) * k;
-    const cz = 0.2 + (this.focus.z - 0.2) * k;
+    // (a zoom past 1 only comes closer: it never aims past the point it looks at)
+    const k = this.focus.k * (1 - this.closed), kAim = Math.min(1, k);
+    const cx = targetX + (this.focus.x - targetX) * kAim;
+    const cy = baseY + (this.focus.y - baseY) * kAim;
+    const cz = 0.2 + (this.focus.z - 0.2) * kAim;
     const d = dist * (1 - 0.46 * k);
     // a slow drift while a spread is open, so the scene never sits dead still (a gentle Ken Burns)
     const open = 1 - this.closed;

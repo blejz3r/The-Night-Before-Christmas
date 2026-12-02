@@ -95,7 +95,9 @@ function focusStep() {
   const at = id ? active.life.focusPoint(id) : null;
   gsap.killTweensOf(world.focus);
   if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.5, ease: 'power3.inOut' }); return; }
-  gsap.to(world.focus, { x: at.x, y: Math.max(0.85, Math.min(at.y, 1.9)), z: at.z, k: st.zoom ?? 1, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
+  // a marked point ('santa.face') is looked at where it is; a pop-up's middle is kept to a comfortable height
+  const top = id?.includes('.') ? 2.6 : 1.9;
+  gsap.to(world.focus, { x: at.x, y: Math.max(0.85, Math.min(at.y, top)), z: at.z, k: st.zoom ?? 1, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
 }
 function unfocus(): Promise<void> {
   gsap.killTweensOf(world.focus);
@@ -658,7 +660,7 @@ async function skipTo(i: number, step: number) {
 }
 if (import.meta.env.DEV) {
   (window as unknown as { __book: unknown }).__book = {
-    next, prev, home, skipTo, gsap, audio, world, room,
+    next, prev, home, skipTo, gsap, audio, world, room, life: () => active?.life,
     setReduced: (v: boolean) => { reducedFlag = v; },
     get state() { return state; },
   };

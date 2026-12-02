@@ -35,6 +35,8 @@ function pagePose(side: 1 | -1, moving: boolean, f: number): Pose {
   return { angle, bow: moving ? side * Math.sin(Math.PI * f) : 0, lift: moving ? 0.004 : 0 };
 }
 const sheetY = (x: number, p: Pose) => sampleBow(x) * p.bow + p.lift;
+/** a spread closed further than this is under a leaf with no room to show: it isn't drawn */
+const HIDE_SHUT = 0.965;
 const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u); };
 
 // ---------------------------------------------------------------- textures
@@ -93,7 +95,7 @@ function dieCut(img: HTMLImageElement, crop?: [number, number]) {
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
   const alpha = new THREE.CanvasTexture(sil);
-  return { map, alpha, aspect: cw / ch, padY: pad / ch };
+  return { map, alpha, aspect: cw / ch, padY: pad / ch, sil };
 }
 
 function canvasTex(c: HTMLCanvasElement) {
@@ -142,6 +144,8 @@ export class SceneSet {
   readonly sides: Record<'-1' | '1', THREE.Group> = { '-1': new THREE.Group(), '1': new THREE.Group() };
   readonly pieces = new Map<string, Piece>();
   readonly parts: Part[] = [];
+  /** the picture side of every card, for finding what the pointer is over */
+  readonly fronts: THREE.Mesh[] = [];
   tags: THREE.Mesh[] = [];
   light?: THREE.PointLight;
   closure = 1;
@@ -152,7 +156,7 @@ export class SceneSet {
     let layer = 0;
     for (const pop of this.spread.pops) {
       const img = await loadImage(pop.src);
-      const { map, alpha, aspect, padY } = dieCut(img, pop.crop);
+      const { map, alpha, aspect, padY, sil } = dieCut(img, pop.crop);
       const h = pop.h * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
@@ -170,6 +174,8 @@ export class SceneSet {
         const back = new THREE.MeshLambertMaterial({ color: '#e7dabd', alphaMap: alpha, alphaTest: 0.5, side: THREE.BackSide });
         const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5 });
         const mf = new THREE.Mesh(g, front), mb = new THREE.Mesh(g, back);
+        mf.userData = { piece: pop.id, sil };
+        this.fronts.push(mf);
         for (const m of [mf, mb]) { m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depth; }
         piece.mats.push(front, back);
         return [mf, mb] as const;
@@ -427,6 +433,9 @@ export class World {
   /** where the camera leans in during a step: a point on the page and how far in (k 0..1) */
   focus = { x: 0, y: 1, z: 0, k: 0 };
   fit = 1; // 1 desktop; phones zoom out a little
+  /** slow camera drift on (off for reduced motion) and the time it follows */
+  drift = true;
+  clock = 0;
   /** move the open book up the screen by this fraction of its height (desktop: room for the reading slip below) */
   raise = 0;
   private dirty = true;
@@ -467,6 +476,8 @@ export class World {
       const t = now / 1000;
       const dt = Math.min(0.05, t - (this.lastT || t));
       this.lastT = t;
+      this.clock += dt;
+      if (this.drift && this.closed < 0.99) this.dirty = true;
       if (this.tickers.size) { this.tickers.forEach((f) => f(dt, t)); this.dirty = true; }
       if (this.dirty) { this.dirty = false; this.draw(); }
     };
@@ -542,6 +553,25 @@ export class World {
     const hit = new THREE.Vector3();
     if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit)) return false;
     return Math.abs(hit.x) < 6.3 && Math.abs(hit.z) < 3.55;
+  }
+
+  /** which pop-up of a spread is under a screen point (its painted part, not the clear margin), or null */
+  pick(clientX: number, clientY: number, set: SceneSet): string | null {
+    if (set.closure > 0.02 || this.closed > 0.02) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const shown = (o: THREE.Object3D | null): boolean => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+    const hits = ray.intersectObjects(set.fronts.filter(shown), false);
+    for (const h of hits) {
+      const sil = h.object.userData.sil as HTMLCanvasElement | undefined;
+      if (!h.uv || !sil) continue;
+      const ctx = (sil as HTMLCanvasElement & { _px?: CanvasRenderingContext2D })._px ??= sil.getContext('2d', { willReadFrequently: true })!;
+      const px = ctx.getImageData(Math.min(sil.width - 1, Math.floor(h.uv.x * sil.width)), Math.min(sil.height - 1, Math.floor((1 - h.uv.y) * sil.height)), 1, 1).data;
+      if (px[0] > 128) return h.object.userData.piece as string;
+    }
+    return null;
   }
 
   /** print the cloth jackets (after the fonts have loaded) */
@@ -640,8 +670,7 @@ export class World {
 
     for (const [i, set] of this.sets) {
       const show = i === lo || (moving && i === lo + 1);
-      set.setVisible(show);
-      if (!show) continue;
+      if (!show) { set.setVisible(false); continue; }
       if (i === lo) {
         // the spread a leaf is leaving starts folding the instant the leaf lifts (front-loaded curve);
         // the spread it lands on opens slowly and only finishes as the leaf settles
@@ -655,6 +684,10 @@ export class World {
         set.setPose(-1, p, p.angle);
         set.setPose(1, pagePose(1, false, 0), 0);
       }
+      // a spread that is (all but) shut lies flat under a leaf that is itself almost flat: the folded
+      // cards are thicker than the gap left for them and would show through the paper. Nothing of it can
+      // be seen at that point, so it simply isn't drawn until the leaf has lifted clear.
+      set.setVisible(set.closure < HIDE_SHUT);
     }
     this.ribbon.visible = closed < 0.98;
     this.dirty = true;
@@ -691,16 +724,22 @@ export class World {
     const base = aspect < 1 ? 0.78 : 0.5;
     const angle = base + this.closed * (1 - base) + this.pitch;
     const baseY = (aspect < 1 ? 0.9 : 1.25) * (1 - this.closed);
-    // the camera only leans a little toward what a step is about, so the book keeps one steady view
-    const k = this.focus.k * (1 - this.closed) * 0.3;
+    // each verse step moves the camera in close on what it is about (a wide shot opens every spread)
+    const k = this.focus.k * (1 - this.closed);
     const cx = targetX + (this.focus.x - targetX) * k;
     const cy = baseY + (this.focus.y - baseY) * k;
     const cz = 0.2 + (this.focus.z - 0.2) * k;
-    const d = dist * (1 - 0.3 * k);
+    const d = dist * (1 - 0.46 * k);
+    // a slow drift while a spread is open, so the scene never sits dead still (a gentle Ken Burns)
+    const open = 1 - this.closed;
+    const yawDrift = open * (0.035 + 0.025 * k) * Math.sin(this.clock * 0.21);
+    const angle2 = angle + open * 0.018 * Math.sin(this.clock * 0.17 + 1.3);
+    const yaw = this.yaw + (this.drift ? yawDrift : 0);
+    const pitchA = this.drift ? angle2 : angle;
     this.camera.position.set(
-      cx + Math.sin(this.yaw) * Math.cos(angle) * d,
-      cy + Math.sin(angle) * d,
-      cz + Math.cos(this.yaw) * Math.cos(angle) * d,
+      cx + Math.sin(yaw) * Math.cos(pitchA) * d,
+      cy + Math.sin(pitchA) * d,
+      cz + Math.cos(yaw) * Math.cos(pitchA) * d,
     );
     this.camera.lookAt(cx, cy, cz);
     const vw = this.canvas.clientWidth || window.innerWidth, vh = this.canvas.clientHeight || window.innerHeight;

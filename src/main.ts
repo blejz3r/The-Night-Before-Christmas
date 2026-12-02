@@ -9,7 +9,7 @@ import { tearSlip, VerseCard } from './card';
 import { SpreadLife } from './life';
 import { NARRATION } from './narration';
 import { WORD_TIMES } from './narration-words';
-import { story } from './story';
+import { LABELS, story } from './story';
 import { World } from './world';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -29,11 +29,12 @@ const sound = new Sound();
 const mqReduced = matchMedia('(prefers-reduced-motion: reduce)');
 const mqPhone = matchMedia('(max-width: 720px) and (orientation: portrait)');
 let reducedFlag = mqReduced.matches;
-mqReduced.addEventListener('change', () => { reducedFlag = mqReduced.matches; });
+mqReduced.addEventListener('change', () => { reducedFlag = mqReduced.matches; world.drift = !reducedFlag; });
 const reduced = () => reducedFlag;
 const single = () => mqPhone.matches;
 
 const world = new World($('world') as unknown as HTMLCanvasElement);
+world.drift = !reducedFlag;
 function layout() {
   root.classList.toggle('single', single());
   // the reading slip stays in one place: under the book on desktop, under the diorama on phones
@@ -78,8 +79,8 @@ function focusStep() {
   const id = story[state.i].steps[state.step].focus;
   const at = id ? active.life.focusPoint(id) : null;
   gsap.killTweensOf(world.focus);
-  if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.1, ease: 'power2.inOut' }); return; }
-  gsap.to(world.focus, { x: at.x, y: Math.min(at.y, 1.9), z: at.z, k: 1, duration: reduced() ? 0 : 1.2, ease: 'power2.inOut' });
+  if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.5, ease: 'power3.inOut' }); return; }
+  gsap.to(world.focus, { x: at.x, y: Math.max(0.85, Math.min(at.y, 1.9)), z: at.z, k: 1, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
 }
 function unfocus(): Promise<void> {
   gsap.killTweensOf(world.focus);
@@ -465,10 +466,47 @@ async function jumpTo(k: number) {
 }
 stars.forEach((s, k) => s.addEventListener('click', (e) => { e.stopPropagation(); enqueue(() => jumpTo(k)); }));
 
+// ---------------------------------------------------------------- pointing at the pop-ups
+// Point at a pop-up and its name appears on a little paper tag; click it and it hops with a twinkle.
+// Clicking anywhere else carries the story on.
+
+const tag = document.createElement('div');
+tag.className = 'tag';
+tag.setAttribute('aria-hidden', 'true');
+root.appendChild(tag);
+let hovered: string | null = null;
+let pickAt: { x: number; y: number } | null = null;
+let mouseAt: { x: number; y: number } | null = null;
+let pickFrame = 0;
+function pickable() { return state.kind === 'spread' && !!active && !busy && !queue.length && !drag; }
+addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  pickAt = mouseAt = { x: e.clientX, y: e.clientY };
+});
+document.documentElement.addEventListener('pointerleave', () => { mouseAt = pickAt = null; tag.classList.remove('on'); });
+world.onTick(() => {
+  // follow the pointer, and look again now and then: the scene moves under a still pointer too
+  if (!pickAt && !(mouseAt && ++pickFrame % 8 === 0)) return;
+  const at = pickAt ?? mouseAt!;
+  pickAt = null;
+  const id = pickable() && (document.elementFromPoint(at.x, at.y) === canvas) ? world.pick(at.x, at.y, active!.life.set) : null;
+  const label = id ? LABELS[id] : undefined;
+  hovered = label ? id : null;
+  canvas.classList.toggle('over-pop', !!hovered);
+  if (label) {
+    if (tag.textContent !== label) tag.textContent = label;
+    tag.style.translate = `${at.x}px ${at.y}px`;
+  }
+  tag.classList.toggle('on', !!label);
+});
+
 root.addEventListener('click', (e) => {
   if ((e.target as HTMLElement).closest('button, a, .hud, .endui')) return;
   if (suppressClick) { suppressClick = false; return; }
   enableTilt();
+  // a click on a pop-up plays with it; anywhere else turns to the next verse
+  const id = pickable() ? world.pick(e.clientX, e.clientY, active!.life.set) : null;
+  if (id && LABELS[id]) { active!.life.poke(id); return; }
   next();
 });
 $('btn-next').addEventListener('click', () => next());

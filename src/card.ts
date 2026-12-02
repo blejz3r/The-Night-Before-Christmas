@@ -1,5 +1,5 @@
 import gsap from 'gsap';
-import type { Spread } from './story';
+import { story, type Spread } from './story';
 
 /** at most this many verse lines on the slip at once (the slip is sized for it, so it never changes size) */
 export const MAX_LINES = 4;
@@ -22,6 +22,11 @@ export class VerseCard {
     const text = document.createElement('div');
     text.className = 'verse';
     text.setAttribute('aria-hidden', 'true');
+    // a small running head, as on a printed page: which page this is and what it is called
+    const head = document.createElement('div');
+    head.className = 'slip-head';
+    head.innerHTML = `<span>Page ${def.id} of ${story.length}</span><i></i><span>${def.title}</span>`;
+    text.appendChild(head);
     def.steps.forEach((s, i) => {
       const p = document.createElement('p');
       p.className = 'stanza' + (s.finale ? ' finale' : '');

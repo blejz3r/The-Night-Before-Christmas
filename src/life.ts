@@ -267,6 +267,13 @@ export class SpreadLife {
     this.act(name.split('@')[0], instant, false);
   }
 
+  /** the reader clicked a pop-up: it hops on its hinge with a twinkle (only while it is up and shown) */
+  poke(id: string) {
+    const p = this.set.pieces.get(id);
+    if (!p || p.acts.some((a) => !a.visible) || p.acts.some((a) => gsap.isTweening(a.position))) return;
+    this.act(`nudge:${id}`, false, false);
+  }
+
   /** the reader let go of a page without turning it: bring the scene back to life */
   resume() {
     this.startIdles();

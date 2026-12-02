@@ -138,7 +138,7 @@ export const story: Spread[] = [
     steps: [
       { actions: ['nudge:village'], lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
       { focus: 'sleigh', actions: ['nudge:sleigh', 'appear:gifts@St.'], lines: ['With a little old driver, so lively and quick,', 'I knew in a moment it must be St. Nick.'] },
-      { actions: ['dash:sleigh@whistled,'], lines: ['More rapid than eagles his coursers they came,', 'And he whistled, and shouted, and called them by name;'] },
+      { focus: 'village', actions: ['dash:sleigh@whistled,'], lines: ['More rapid than eagles his coursers they came,', 'And he whistled, and shouted, and called them by name;'] },
     ],
   },
   {
@@ -256,7 +256,7 @@ export const story: Spread[] = [
       P(8, 'border-bottom', -3.1, 2.6, 0.62),
     ],
     steps: [
-      { lines: ['He sprang to his sleigh, to his team gave a whistle,', 'And away they all flew like the down of a thistle.'] },
+      { focus: 'sleigh', lines: ['He sprang to his sleigh, to his team gave a whistle,', 'And away they all flew like the down of a thistle.'] },
       {
         lines: ['But I heard him exclaim, ere he drove out of sight,', '“Happy Christmas to all, and to all a good-night!”'],
         actions: ['sleigh-fly-away@drove', 'finale-script@Happy'],
@@ -268,3 +268,13 @@ export const story: Spread[] = [
 
 /** the eight reindeer, in the poem’s spelling ("Donder", not "Donner") */
 export const REINDEER = ['Dasher', 'Dancer', 'Prancer', 'Vixen', 'Comet', 'Cupid', 'Donder', 'Blitzen'];
+
+/** what a pop-up is called when the reader points at it (pieces without a name stay quiet) */
+export const LABELS: Record<string, string> = {
+  fireplace: 'the fireplace', tree: 'the Christmas tree', 'tree-left': 'a fir tree', 'tree-right': 'a fir tree',
+  armchair: 'the armchair', mouse: 'not even a mouse', window: 'the window', bed: 'snug in their beds',
+  children: 'the children', bubbles: 'visions of sugar-plums', house: 'the house', father: 'Father, at the sash',
+  snowman: 'the snowman', moon: 'the moon', 'trees-l': 'snowy pines', 'trees-r': 'snowy pines',
+  village: 'the sleeping village', sleigh: 'a miniature sleigh', reindeer: 'eight tiny reindeer',
+  gifts: 'a pile of presents', toys: 'a bundle of toys', santa: 'St. Nicholas', mantel: 'the stockings',
+};

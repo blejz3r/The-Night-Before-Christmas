@@ -393,6 +393,21 @@ export class SpreadLife {
     return v.divideScalar(ps.length);
   }
 
+  /** a few little paper stars bursting from a point */
+  private sparkAt(at: THREE.Vector3, n: number) {
+    if (this.reduced()) return;
+    this.ensureParticles();
+    for (let i = 0; i < n; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: STAR, transparent: true, depthWrite: false }));
+      const k = 0.06 + Math.random() * 0.08;
+      sp.scale.set(k, k, k);
+      const a = (i / n) * Math.PI * 2;
+      sp.position.copy(at).add(new THREE.Vector3(Math.cos(a) * 0.22, Math.sin(a) * 0.14, 0.12));
+      this.group.add(sp);
+      this.particles.push({ s: sp, v: new THREE.Vector3(Math.cos(a) * 0.45, Math.sin(a) * 0.35 + 0.25, 0.05), life: 0, max: 0.8 + Math.random() * 0.4, spin: 0 });
+    }
+  }
+
   /** a ring of little paper stars around a pop-up */
   private twinkle(p: Piece) {
     if (this.reduced()) return;
@@ -413,6 +428,26 @@ export class SpreadLife {
   private act(name: string, instant: boolean, undo: boolean) {
     const done = <T extends gsap.core.Animation>(a: T) => { if (instant) a.progress(1); return a; };
     const [kind, id] = name.split(':');
+    if (kind === 'tag') {
+      // a reindeer's name is called: its tag springs up and glows gold, and the camera looks at it
+      const holder = this.set.tags[Number(id)];
+      if (!holder || undo || instant || this.reduced()) return;
+      const tag = holder.children[1] as THREE.Mesh | undefined;
+      gsap.killTweensOf(holder.scale);
+      gsap.fromTo(holder.scale, { x: 1, y: 1, z: 1 }, { x: 1.75, y: 1.75, z: 1.75, duration: 0.24, ease: 'power2.out', yoyo: true, repeat: 1 });
+      gsap.fromTo(holder.position, { y: holder.position.y }, { y: holder.position.y + 0.12, duration: 0.22, ease: 'power2.out', yoyo: true, repeat: 1 });
+      const mat = tag?.material as THREE.MeshLambertMaterial | undefined;
+      if (mat) {
+        mat.emissive.set('#ffc34d');
+        gsap.fromTo(mat, { emissiveIntensity: 0.9 }, { emissiveIntensity: 0, duration: 1.3, ease: 'power2.out' });
+      }
+      const at = new THREE.Vector3();
+      (tag ?? holder).getWorldPosition(at);
+      this.sparkAt(at, 10);
+      this.sound.bells(1);
+      window.dispatchEvent(new CustomEvent('book:look', { detail: { x: at.x, y: at.y, z: at.z, last: Number(id) === this.set.tags.length - 1 } }));
+      return;
+    }
     if (kind === 'appear') {
       // a pop-up joins the scene on its word: it springs up off the page with a twinkle
       const p = this.set.pieces.get(id);
@@ -465,7 +500,7 @@ export class SpreadLife {
       case 'reindeer-tags': {
         if (undo) break;
         const tl = gsap.timeline();
-        this.set.tags.forEach((g, i) => tl.to(g.scale, { x: 1, y: 1, z: 1, duration: 0.5, ease: 'back.out(2.6)' }, i * 0.15));
+        this.set.tags.forEach((g, i) => tl.to(g.scale, { x: 1, y: 1, z: 1, duration: 0.45, ease: 'back.out(2.6)' }, i * 0.07));
         done(tl);
         if (!instant) this.sound.bells(5);
         break;

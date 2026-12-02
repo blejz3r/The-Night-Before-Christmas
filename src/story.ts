@@ -171,7 +171,10 @@ export const story: Spread[] = [
       P(5, 'toys', 1.85, 1.75, 0.72, { src: S(6, 'gifts') }),
     ],
     steps: [
-      { lines: ['“Now, Dasher! now, Dancer! now, Prancer and Vixen!', 'On, Comet! on, Cupid! on, Donder and Blitzen!'], actions: ['reindeer-tags'] },
+      { lines: ['“Now, Dasher! now, Dancer! now, Prancer and Vixen!', 'On, Comet! on, Cupid! on, Donder and Blitzen!'],
+        // the team's name tags go up, then each one is called out as its name is read
+        actions: ['reindeer-tags', 'tag:0@Dasher!', 'tag:1@Dancer!', 'tag:2@Prancer', 'tag:3@Vixen!',
+          'tag:4@Comet!', 'tag:5@Cupid!', 'tag:6@Donder', 'tag:7@Blitzen!'] },
       { focus: 'house', actions: ['nudge:reindeer'], lines: ['To the top of the porch! to the top of the wall!', 'Now dash away! dash away! dash away all!”'] },
       { focus: 'reindeer',
         lines: [

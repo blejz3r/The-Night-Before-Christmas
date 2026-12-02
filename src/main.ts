@@ -348,6 +348,18 @@ addEventListener('book:finale', (e) => {
   else focusStep();
 });
 
+// a name called out (the reindeer): the camera glides to it, and after the last one settles back
+addEventListener('book:look', (e) => {
+  if (state.kind !== 'spread' || !active || reduced()) return;
+  const d = (e as CustomEvent).detail as { x: number; y: number; z: number; last: boolean };
+  gsap.killTweensOf(world.focus);
+  gsap.to(world.focus, { x: d.x, y: Math.min(d.y, 2.4), z: d.z, k: 0.92, duration: 0.65, ease: 'power2.inOut' });
+  if (d.last) {
+    const at = { i: state.i, step: state.step };
+    gsap.delayedCall(1.5, () => { if (state.kind === 'spread' && state.i === at.i && state.step === at.step) focusStep(); });
+  }
+});
+
 // light each word as it is read
 world.onTick(() => {
   if (!active) return;

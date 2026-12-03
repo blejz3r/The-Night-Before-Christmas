@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "pack": "node scripts/pack-artifact.mjs",
     "assets": "node scripts/convert-assets.mjs"
   },
   "dependencies": {

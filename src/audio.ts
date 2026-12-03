@@ -1,13 +1,7 @@
-import page1 from './sounds/page1.ogg?inline';
-import page2 from './sounds/page2.ogg?inline';
-import page3 from './sounds/page3.ogg?inline';
-import fireClip from './sounds/fire.m4a?inline';
-import bellsClip from './sounds/bells.m4a?inline';
-
 /**
  * Optional sound. The page turns, the fire and the sleigh bells are short CC0 recordings
- * (credited in the README) carried inside the bundle; any that fails to load or decode falls back to
- * a sound synthesised with WebAudio. Off by default; the reader switches it on.
+ * (credited in the README), fetched the first time sound is switched on; any that fails to load or
+ * decode falls back to a sound synthesised with WebAudio. Off by default; the reader switches it on.
  */
 
 /** where the single shake sits in bells.m4a: after the 3.6 s ride and a 0.2 s gap */
@@ -45,7 +39,7 @@ export class Sound {
     return this.ac;
   }
 
-  /** decode the recordings once; any that fails just leaves its synthesised stand-in in place */
+  /** fetch and decode the recordings once; any that fails just leaves its synthesised stand-in in place */
   private load(ac: AudioContext) {
     if (this.loading) return this.loading;
     const decode = async (url: string) => {
@@ -59,7 +53,9 @@ export class Sound {
       } catch { return undefined; }
     };
     this.loading = (async () => {
-      const [a, b, c, fire, bells] = await Promise.all([page1, page2, page3, fireClip, bellsClip].map(decode));
+      const urls = await import('./sound-clips').then((m) => m.default).catch(() => null);
+      if (!urls) { this.loading = null; return; } // not fetched (offline?): try again next time
+      const [a, b, c, fire, bells] = await Promise.all(urls.map(decode));
       const pages = [a, b, c].filter((x): x is AudioBuffer => !!x);
       // the three flips were recorded about 10 dB apart: bring each to the same peak
       for (const p of pages) {

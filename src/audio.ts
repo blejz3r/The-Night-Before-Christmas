@@ -9,6 +9,7 @@ export class Sound {
   private noise: AudioBuffer | null = null;
   private fire: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private crackleTimer = 0;
+  private room: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
 
   private ensure() {
     if (this.ac) return this.ac;
@@ -36,6 +37,44 @@ export class Sound {
     } else {
       this.stopFire();
     }
+  }
+
+  /**
+   * The quiet of a room under the reading: a soft, low rumble, on while the story is read aloud (even
+   * with the sound effects off), so the moment between two pages is never dead digital silence.
+   */
+  async roomTone(on: boolean) {
+    if (!on) {
+      const r = this.room, ac = this.ac;
+      this.room = null;
+      if (!r || !ac) return;
+      r.gain.gain.cancelScheduledValues(ac.currentTime);
+      r.gain.gain.setValueAtTime(r.gain.gain.value, ac.currentTime);
+      r.gain.gain.linearRampToValueAtTime(0, ac.currentTime + 0.6);
+      setTimeout(() => r.src.stop(), 700);
+      return;
+    }
+    const ac = this.ensure(), m = this.master;
+    if (!ac || !m || this.room) return;
+    if (ac.state === 'suspended') await ac.resume().catch(() => undefined);
+    // brown noise: white noise summed up, so it is all low rumble and no hiss
+    const len = ac.sampleRate * 4;
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const d = buf.getChannelData(0);
+    let v = 0;
+    for (let i = 0; i < len; i++) { v = (v + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = v * 3.5; }
+    // fade the loop's ends into each other so it never clicks
+    const x = Math.floor(ac.sampleRate * 0.25);
+    for (let i = 0; i < x; i++) { const k = i / x; d[i] = d[i] * k + d[len - x + i] * (1 - k); }
+    const src = ac.createBufferSource();
+    src.buffer = buf; src.loop = true; src.loopEnd = (len - x) / ac.sampleRate;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 360;
+    const gain = ac.createGain();
+    gain.gain.setValueAtTime(0, ac.currentTime);
+    gain.gain.linearRampToValueAtTime(0.05, ac.currentTime + 1.5);
+    src.connect(lp).connect(gain).connect(m);
+    src.start();
+    this.room = { src, gain };
   }
 
   /** low hiss bed + random pops */

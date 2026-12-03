@@ -109,6 +109,10 @@ addEventListener('resize', () => layout());
 
 const last = story.length - 1;
 const TURN = 2.1; // one page: slow enough to watch the pop-ups lie down and rise
+/** reading aloud, a page starts turning this long before its last word ends (the hand moves on the last words) */
+const TURN_LEAD = 1.6;
+/** ...and the reader goes on this long before the new page lands */
+const READ_EARLY = 0.15;
 const COVER = 2.5;
 const easeInOut = (t: number) => 0.5 - 0.5 * Math.cos(Math.PI * t); // gentle at both ends, like a hand turning paper
 
@@ -216,6 +220,7 @@ async function openOnto(i: number, step: number, edge: 'front' | 'back') {
   hud();
   sound.rustle();
   root.classList.remove('is-closed');
+  if (narrating) gsap.delayedCall(reduced() ? 0 : COVER - 0.6, syncNarration);
   await tweenWorld({ closed: 0 }, COVER);
   arrive(a, step);
 }
@@ -246,6 +251,7 @@ async function changeSpread(dir: 1 | -1) {
   state = { kind: 'spread', i: to, step: dir === 1 ? 0 : story[to].steps.length - 1 };
   hud();
   sound.rustle();
+  readOnAt(TURN - READ_EARLY);
   await tweenWorld({ pos: to }, TURN);
   const h0 = landed();
   retire(A);
@@ -392,6 +398,8 @@ async function pump() {
   while (queue.length) {
     const fn = queue.shift()!;
     try { await fn(); } catch (e) { console.error(e); }
+    // a page stop that no turn picked up (the move went somewhere else): read on from where we are now
+    pageStop = null;
     syncNarration();
   }
   busy = false;
@@ -413,7 +421,8 @@ function setNarrating(on: boolean) {
   const b = $('btn-narrate');
   b.setAttribute('aria-pressed', String(on));
   (b.querySelector('span') as HTMLElement).textContent = on ? 'Pause reading' : 'Read to me';
-  if (!on) { audio.pause(); return; }
+  void sound.roomTone(on);
+  if (!on) { pageStop = null; audio.pause(); return; }
   if (!audio.src) audio.src = NARRATION.src;
   if (state.kind === 'end') { home(); return; }
   if (state.kind === 'cover') { next(); return; }
@@ -432,17 +441,47 @@ function syncNarration() {
 // the narrator's clock, every frame: cued moments fire on their words, and the step moves on when its
 // last word has been said. At the end of a page the reading stops right after that word (no trailing
 // breath that sounds like more is coming) and picks up again on the next page.
+//
+// A page is turned on its last words, the way a reader's hand moves while the line is still being said:
+// the turn starts TURN_LEAD before the last word ends (never before the page's own moments have played),
+// the reader still stops right after that word, and goes on with the new page just before it lands.
+// That leaves about a second of quiet between pages instead of the whole turn.
+let pageStop: { at: number; from: number } | null = null;
 world.onTick(() => {
   if (!narrating || audio.paused || state.kind !== 'spread') return;
   const t = audio.currentTime;
+  if (pageStop) { if (t >= pageStop.at) audio.pause(); return; }
   for (const c of cues) if (!c.fired && t >= c.at - 0.03) fireCue(c);
   if (busy || queue.length) return;
   const g = globalStep();
-  const end = (lastWordEnd(g) ?? stepTime(g + 1) - 0.3) + 0.18;
+  const wordEnd = lastWordEnd(g) ?? stepTime(g + 1) - 0.3;
+  const end = wordEnd + 0.18;
+  const pageEnd = state.step === story[state.i].steps.length - 1;
+  if (pageEnd && state.i < last) {
+    // a moment cued late in the line (Santa going up the chimney) is seen through before the page goes
+    const moments = Math.max(0, ...cues.map((c) => c.at + 1.2));
+    const turnAt = reduced() ? end : Math.max(wordEnd - TURN_LEAD, moments);
+    if (t < Math.min(turnAt, end, stepTime(g + 1))) return;
+    pageStop = { at: Math.min(end, stepTime(g + 1)), from: Math.max(stepTime(g + 1), (firstWordStart(g + 1) ?? stepTime(g + 1)) - 0.12) };
+    next();
+    return;
+  }
   if (t < Math.min(end, stepTime(g + 1))) return;
-  if (state.step === story[state.i].steps.length - 1) audio.pause();
+  if (pageEnd) audio.pause();
   next();
 });
+/** the page being turned on the narrator's last words: go on reading `delay` seconds from now */
+function readOnAt(delay: number) {
+  const stop = pageStop;
+  if (!stop) return;
+  gsap.delayedCall(Math.max(0, reduced() ? 0 : delay), () => {
+    if (pageStop !== stop) return;
+    pageStop = null;
+    if (!narrating || state.kind !== 'spread') return;
+    audio.currentTime = stop.from;
+    void audio.play().catch(() => setNarrating(false));
+  });
+}
 // the closing words are written on the book itself: the card steps aside (and comes back if you go back)
 addEventListener('book:finale', (e) => {
   if (!active) return;

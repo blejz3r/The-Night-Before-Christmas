@@ -26,6 +26,8 @@ export interface Pop {
   stick?: boolean;
   /** ride on another pop-up (stands just in front of it and folds with it) */
   on?: string;
+  /** with `on`: stand just behind the host instead, so the host hides the lower part (peeking over a chair) */
+  behind?: boolean;
   /** use only part of the picture, as fractions of its width (a wide row split into two cards) */
   crop?: [number, number];
   /** what it is called when pointed at, if not the usual name for its id (see LABELS) */
@@ -300,7 +302,9 @@ export const story: Spread[] = [
       // the narrator, peeking over the back of the armchair to watch him
       P(7, 'tree', -5.0, -1.45, 3.0, { src: S(6, 'tree'), idle: 'sway' }),
       P(7, 'armchair', -2.85, -0.65, 2.3, { src: S(6, 'armchair') }),
-      P(7, 'father', -2.75, -0.65, 1.0, { src: S(3, 'father'), on: 'armchair', y: 1.25, label: 'and I laughed when I saw him' }),
+      // he stands behind the chair and only his hands come over its back (same canvas, so the two line up)
+      P(7, 'father', -2.61, -0.65, 1.246, { on: 'armchair', behind: true, y: 1.94, label: 'and I laughed when I saw him' }),
+      P(7, 'father-hands', -2.61, -0.65, 1.246, { on: 'armchair', y: 1.94, label: 'and I laughed when I saw him' }),
       P(7, 'gifts', -3.1, 1.55, 0.85, { src: S(6, 'gifts') }),
       // St. Nick himself, close and large: the poem stops here to look at him
       // (held down until spread 6's Santa has gone under the turning leaf: never two Santas at once)

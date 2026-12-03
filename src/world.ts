@@ -312,11 +312,11 @@ export class SceneSet {
       };
 
       if (host) {
-        // ride on the host: in front of it, on whichever half holds our centre. Each rider gets its
+        // ride on the host: in front of it (or, with `behind`, just behind), on whichever half holds our centre. Each rider gets its
         // own depth (so two riders that overlap, like Santa and the mantel, never fight for the same pixels)
         const part = host.parts.find((p) => (p.side === 1) === pop.x >= 0) ?? host.parts[0];
         const node = new THREE.Object3D();
-        node.position.set(pop.x - part.x0, lift, 0.035 + 0.03 * part.riders.length);
+        node.position.set(pop.x - part.x0, lift, pop.behind ? -0.035 : 0.035 + 0.03 * part.riders.length);
         const act = new THREE.Object3D(), idle = new THREE.Object3D();
         node.add(act); act.add(idle);
         const [mf, mb] = makeMesh(0, 1, w);

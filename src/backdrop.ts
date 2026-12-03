@@ -19,8 +19,9 @@ export class Backdrop {
   /** the candle, ornaments and pine cones: put away on phones, where they'd crowd the book */
   private props = new THREE.Group();
   private propsHidden = false;
-  private stops: (() => void)[] = [];
-  private layers: HTMLElement[] = [];
+  private propsAsked = false;
+  /** the candle's flame and its halo, once the candle has arrived */
+  private fire?: { flame: THREE.Sprite; halo: THREE.Sprite };
 
   constructor(private world: World, host: HTMLElement) {
     this.group.name = 'backdrop';
@@ -31,23 +32,19 @@ export class Backdrop {
     vignette.className = 'room-vignette';
     vignette.setAttribute('aria-hidden', 'true');
     host.insertBefore(vignette, host.querySelector('.endui'));
-    this.layers.push(vignette);
     document.documentElement.classList.add('has-room');
+    this.candlelight();
     void this.table();
-    void this.objects();
     world.request();
   }
 
-  dispose() {
-    this.stops.forEach((f) => f());
-    this.world.scene.remove(this.group);
-    this.layers.forEach((l) => l.remove());
-    document.documentElement.classList.remove('has-room');
-  }
-
-  /** hide or show the things on the table (the candle's light stays, so the page is lit the same) */
+  /**
+   * Hide or show the things on the table (the candle's light stays, so the page is lit the same).
+   * Their models are only fetched once they are going to be seen: a phone held upright never needs them.
+   */
   hideProps(hide: boolean) {
     this.propsHidden = hide;
+    if (!hide && !this.propsAsked) { this.propsAsked = true; void this.objects(); }
     this.props.traverse((o) => {
       if ((o as THREE.Mesh).isMesh || (o as THREE.Sprite).isSprite) o.visible = !hide;
     });
@@ -125,7 +122,7 @@ export class Backdrop {
   }
 
   /** stand the room photograph (also used to tune it) */
-  placeBack() {
+  private placeBack() {
     const m = this.backMesh;
     if (!m) return;
     m.position.set(this.back.x, this.back.y, this.back.z);
@@ -140,32 +137,48 @@ export class Backdrop {
 
   // ---------------------------------------------------------------- things on the table (3D models)
 
-  /** load a model, scaled so it stands `height` tall with its base on the table */
-  private async model(url: string, height: number, env: THREE.Texture, look: { env?: number; tint?: number; lie?: number } = {}) {
-    // models are kept as JSON wrapping the binary glTF (the hosts we publish to serve .json, not .glb)
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`could not load ${url}`);
-    const { glb } = (await res.json()) as { glb: string };
-    const bytes = Uint8Array.from(atob(glb), (ch) => ch.charCodeAt(0));
-    const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
-    const root = gltf.scene;
+  /** each model parsed once, however often it is placed (its meshes and pictures are shared) */
+  private parsed = new Map<string, Promise<THREE.Group>>();
+
+  private parse(url: string, env: THREE.Texture, look: Look) {
+    let scene = this.parsed.get(url);
+    if (!scene) {
+      scene = (async () => {
+        // models are kept as JSON wrapping the binary glTF (the hosts we publish to serve .json, not .glb)
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`could not load ${url}`);
+        const { glb } = (await res.json()) as { glb: string };
+        const bin = atob(glb);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
+        gltf.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = true;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats as THREE.MeshStandardMaterial[]) {
+            if (!('envMap' in mat)) continue;
+            mat.envMap = env; mat.envMapIntensity = look.env ?? 0.55;
+            if (look.tint !== undefined) mat.color.multiplyScalar(look.tint);
+            mat.needsUpdate = true;
+          }
+        });
+        return gltf.scene;
+      })();
+      this.parsed.set(url, scene);
+    }
+    return scene;
+  }
+
+  /** a model, scaled so it stands `height` tall with its base on the table */
+  private async model(url: string, height: number, env: THREE.Texture, look: Look = {}) {
+    const root = (await this.parse(url, env, look)).clone(true);
     const box = new THREE.Box3().setFromObject(root);
     const size = box.getSize(new THREE.Vector3());
     const k = height / Math.max(1e-6, size.y);
     root.scale.setScalar(k);
     root.position.set(-((box.min.x + box.max.x) / 2) * k, -box.min.y * k, -((box.min.z + box.max.z) / 2) * k);
-    root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      m.castShadow = true;
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mat of mats as THREE.MeshStandardMaterial[]) {
-        if (!('envMap' in mat)) continue;
-        mat.envMap = env; mat.envMapIntensity = look.env ?? 0.55;
-        if (look.tint !== undefined) mat.color.multiplyScalar(look.tint);
-        mat.needsUpdate = true;
-      }
-    });
     const holder = new THREE.Group();
     // laid on its side (a bauble rests on the table with its loop lying beside it)
     const tilt = new THREE.Group();
@@ -185,7 +198,7 @@ export class Backdrop {
     const pmrem = new THREE.PMREMGenerator(this.world.renderer);
     const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
-    const place = async (url: string, h: number, x: number, z: number, turn = 0, look: { env?: number; tint?: number; lie?: number } = {}) => {
+    const place = async (url: string, h: number, x: number, z: number, turn = 0, look: Look = {}) => {
       const m = await this.model(url, h, env, look).catch((e) => { console.warn(e); return null; });
       if (!m) return null;
       m.holder.position.set(x, TABLE, z);
@@ -206,7 +219,23 @@ export class Backdrop {
     await place('room/models/pinecones.glb.json', 1.15, -10.6, -2.2, 0.4, { env: 0.2, tint: 0.62 });
   }
 
-  /** a living flame on the candle, and the warm light it throws on the table and the book's edge */
+  /** the candle's flickering light on the table and the book's edge, and the flame that goes with it */
+  private candlelight() {
+    const light = new THREE.PointLight('#ffb36b', 2.4, 16, 1.4);
+    light.position.copy(CANDLE_LIGHT);
+    this.group.add(light);
+    this.world.onTick((_, t) => {
+      const f = 0.86 + 0.08 * Math.sin(t * 11.3) * Math.sin(t * 6.7) + 0.05 * Math.sin(t * 23.1);
+      light.intensity = 2.4 * f;
+      if (!this.fire) return;
+      const { flame, halo } = this.fire;
+      flame.scale.set(0.28 + 0.03 * Math.sin(t * 9.1), 0.54 * (0.94 + 0.08 * f), 1);
+      flame.position.x = 0.012 * Math.sin(t * 5.3);
+      (halo.material as THREE.SpriteMaterial).opacity = 0.38 + 0.14 * f;
+    });
+  }
+
+  /** the flame itself, set on the candle's wick */
   private flame(holder: THREE.Object3D, top: number) {
     // the wick stands a little off centre in this candle holder model: found from the model's top
     holder.updateMatrixWorld(true);
@@ -232,18 +261,14 @@ export class Backdrop {
     halo.scale.set(2.4, 2.4, 1);
     halo.position.y = 0.2;
     g.add(halo, flame);
-    const light = new THREE.PointLight('#ffb36b', 2.4, 16, 1.4);
-    light.position.y = 0.3;
-    g.add(light);
-    this.stops.push(this.world.onTick((_, t) => {
-      const f = 0.86 + 0.08 * Math.sin(t * 11.3) * Math.sin(t * 6.7) + 0.05 * Math.sin(t * 23.1);
-      light.intensity = 2.4 * f;
-      flame.scale.set(0.28 + 0.03 * Math.sin(t * 9.1), 0.54 * (0.94 + 0.08 * f), 1);
-      flame.position.x = 0.012 * Math.sin(t * 5.3);
-      (halo.material as THREE.SpriteMaterial).opacity = 0.38 + 0.14 * f;
-    }));
+    this.fire = { flame, halo };
   }
 }
+
+type Look = { env?: number; tint?: number; lie?: number };
+
+/** where the candle's light hangs: just above the wick of the candle placed in objects() */
+const CANDLE_LIGHT = new THREE.Vector3(4.3275, 1.974, 7.0104);
 
 /** the table's surface, just under the book's boards (and under the book's contact shadow at -0.47) */
 const TABLE = -0.476;
@@ -260,14 +285,13 @@ function load(src: string) {
 }
 
 /** a flat radial wash laid on the table (light or shadow) */
-function flatGlow(w: number, d: number, inner: string, outer: string, blending: THREE.Blending, start = 0) {
+function flatGlow(w: number, d: number, inner: string, outer: string, blending: THREE.Blending) {
   const c = document.createElement('canvas');
   c.width = c.height = 512;
   const g = c.getContext('2d')!;
-  const grd = g.createRadialGradient(256, 256, 256 * start, 256, 256, 256);
+  const grd = g.createRadialGradient(256, 256, 0, 256, 256, 256);
   grd.addColorStop(0, inner); grd.addColorStop(1, outer);
   g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
-  if (start > 0) { g.fillStyle = inner; g.beginPath(); g.arc(256, 256, 256 * start, 0, Math.PI * 2); g.fill(); }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending }));

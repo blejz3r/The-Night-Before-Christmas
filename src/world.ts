@@ -131,6 +131,47 @@ async function dieCutAsync(src: HTMLImageElement, shape: Shape) {
   return dieCut(src, shape);
 }
 
+/**
+ * The back of a card, as the back of printed card stock: cream board with the picture on the front
+ * showing through faintly (mirrored, as ink seen from behind is, which the shared UVs give for free),
+ * softened by sampling a smaller mip of the front's own texture, and a fine paper grain. Without it a
+ * card lying face down on the page reads as a cream hole cut out of the picture. No new texture.
+ */
+function printedBack(m: THREE.MeshLambertMaterial, front: THREE.Texture) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.inkMap = { value: front };
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D inkMap;
+float backGrain(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = fract(sin(dot(i, vec2(12.9898, 78.233))) * 43758.5453);
+  float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
+  float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+  float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}`)
+      .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
+{
+  // the front's picture, blurred (a smaller mip) and pressed faintly into the board from behind
+  // (strong enough to carry the picture's colours: a fainter print still read as a cream hole on dark floors)
+  vec3 ink = texture2D(inkMap, vAlphaMapUv, 1.6).rgb;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ink * 1.15, 0.46);
+  // the cut edge: the board darkens toward its outline, as a lifted card's edge falls into shadow
+  vec2 e = vec2(0.012, 0.012 * 1.4);
+  float inside = min(min(texture2D(alphaMap, vAlphaMapUv + vec2(e.x, 0.0)).g, texture2D(alphaMap, vAlphaMapUv - vec2(e.x, 0.0)).g),
+                     min(texture2D(alphaMap, vAlphaMapUv + vec2(0.0, e.y)).g, texture2D(alphaMap, vAlphaMapUv - vec2(0.0, e.y)).g));
+  diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.2, 0.9, inside));
+  // paper grain: a soft fibre noise at two scales
+  float g = backGrain(vAlphaMapUv * vec2(150.0, 150.0)) * 0.6 + backGrain(vAlphaMapUv * vec2(37.0, 41.0)) * 0.4;
+  diffuseColor.rgb *= 0.965 + 0.06 * g;
+}`);
+  };
+  m.customProgramCacheKey = () => 'printed-back';
+  return m;
+}
+
 function canvasTex(c: HTMLCanvasElement) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -157,6 +198,8 @@ interface Part {
   riders: { g: THREE.BufferGeometry; y: Float32Array; lift: number }[];
   /** the x range the card covers when it lies flat (after pinning), to keep it clear of the bowed leaf */
   span: [number, number];
+  /** see Pop.holdTurn */
+  hold: number;
 }
 
 export interface Piece {
@@ -230,7 +273,7 @@ export class SceneSet {
         const uv = g.attributes.uv as THREE.BufferAttribute;
         for (let i = 0; i < uv.count; i++) uv.setX(i, u0 + (u1 - u0) * uv.getX(i));
         const front = new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, side: THREE.FrontSide, transparent: false });
-        const back = new THREE.MeshLambertMaterial({ color: '#e7dabd', alphaMap: alpha, alphaTest: 0.5, side: THREE.BackSide });
+        const back = printedBack(new THREE.MeshLambertMaterial({ color: '#e7dabd', alphaMap: alpha, alphaTest: 0.5, side: THREE.BackSide }), map);
         const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5 });
         const mf = new THREE.Mesh(g, front), mb = new THREE.Mesh(g, back);
         mf.userData = { piece: pop.id, sil };
@@ -313,6 +356,7 @@ export class SceneSet {
             foldStart: 0, foldEnd: 1, forward: -1, reach: 1, fit, pin, layer: layer++, stack: 0.004,
             w: pw, rMin: Math.max(0.12, Math.abs(cx) - pw / 2), angle: 0, riders: [],
             span: [Math.min(s.a, pin - (pw * fit) / 2), Math.max(s.b, pin + (pw * fit) / 2)],
+            hold: pop.holdTurn ?? 0,
           };
           const geo = lastGeo as THREE.BufferGeometry | null;
           if (geo) {
@@ -443,6 +487,7 @@ export class SceneSet {
     let taken = 0;
     for (const p of this.parts) {
       if (still && p.side === still.side) continue;
+      p.hinge.visible = true;
       let a = (smooth((c - p.foldStart) / (p.foldEnd - p.foldStart)) * Math.PI) / 2;
       if (tanHalf !== Infinity) {
         const room = p.rMin * tanHalf * 0.9;
@@ -466,6 +511,10 @@ export class SceneSet {
         const room = p.rMin * tanFree * 0.6;
         if (room < p.height) a = Math.max(a, Math.acos(Math.max(0, room / p.height)));
       }
+      // a card held for the turn lies flat out of sight until the leaf is far enough over
+      const held = p.hold > 0 && g < p.hold;
+      p.hinge.visible = !held;
+      if (held) a = Math.PI / 2;
       this.lay(p, a, dt);
     }
   }

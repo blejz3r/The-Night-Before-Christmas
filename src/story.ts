@@ -44,6 +44,11 @@ export interface Pop {
    * as x0, y0, x1, y1 (fractions of the picture)
    */
   flue?: [number, number, number, number];
+  /**
+   * on the page a leaf is turning away from, stay flat and hidden until the leaf is this far over (0..1):
+   * a pop-up that would otherwise stand up beside its own double on the page being left
+   */
+  holdTurn?: number;
   enter?: Enter;
   idle?: Idle;
   /**
@@ -272,7 +277,8 @@ export const story: Spread[] = [
       P(7, 'father', -2.75, -0.65, 1.0, { src: S(3, 'father'), on: 'armchair', y: 1.25, label: 'and I laughed when I saw him' }),
       P(7, 'gifts', -3.1, 1.55, 0.85, { src: S(6, 'gifts') }),
       // St. Nick himself, close and large: the poem stops here to look at him
-      P(7, 'santa', 2.75, -0.35, 3.3, { src: S(6, 'santa'), idle: 'breathe', marks: {
+      // (held down until spread 6's Santa has gone under the turning leaf: never two Santas at once)
+      P(7, 'santa', 2.75, -0.35, 3.3, { src: S(6, 'santa'), idle: 'breathe', holdTurn: 0.84, marks: {
         // what the poem looks at, feature by feature (two points for a pair, left then right)
         eyes: [[0.315, 0.342], [0.407, 0.317]],
         dimples: [[0.281, 0.391], [0.473, 0.355]],

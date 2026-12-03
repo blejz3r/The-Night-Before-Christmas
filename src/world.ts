@@ -694,6 +694,8 @@ export class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setClearColor(0, 0);
+    // asking whether each shader compiled waits for the compiler: only worth it while developing
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     // per-material clipping planes (Santa going up the chimney is cut off at its top)
     this.renderer.localClippingEnabled = true;
 
@@ -1060,22 +1062,25 @@ export class World {
   }
 
   /**
-   * Where a set of world points would land on the canvas (its pixels: x0, y0, x1, y1) if the camera were
-   * placed for this focus, fit and shift, without the drift. For keeping a zoomed subject inside the frame.
+   * Where sets of world points would land on the canvas (its pixels: x0, y0, x1, y1) if the camera were
+   * placed for this focus, fit and shift, without the drift. For keeping a zoomed subject inside the
+   * frame. The camera is placed once; use the returned function before asking for another view.
    */
-  frameOf(pts: THREE.Vector3[], focus: { x: number; y: number; z: number; k: number }, fit = this.fit, shiftX = this.shiftX) {
+  framer(focus: { x: number; y: number; z: number; k: number }, fit = this.fit, shiftX = this.shiftX) {
     this.placeCamera(focus, fit, shiftX, false);
     this.camera.updateMatrixWorld();
     const vw = this.canvas.clientWidth || window.innerWidth, vh = this.canvas.clientHeight || window.innerHeight;
-    const v = new THREE.Vector3();
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of pts) {
-      v.copy(p).project(this.camera);
-      const x = ((v.x + 1) / 2) * vw, y = ((1 - v.y) / 2) * vh;
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-    }
     this.dirty = true; // the next frame puts the camera back where it belongs
-    return { x0, y0, x1, y1, vw, vh };
+    const v = new THREE.Vector3();
+    return (pts: THREE.Vector3[]) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of pts) {
+        v.copy(p).project(this.camera);
+        const x = ((v.x + 1) / 2) * vw, y = ((1 - v.y) / 2) * vh;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return { x0, y0, x1, y1, vw, vh };
+    };
   }
 
   private placeCamera(focus = this.focus, fit = this.fit, shiftX = this.shiftX, drift = this.drift) {

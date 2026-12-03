@@ -182,7 +182,7 @@ function framed(want: Focus, box: THREE.Box3 | null, to: { fit: number; shiftX: 
   const left = desk ? slip.getBoundingClientRect().right - r.left + m : m;
   const bottom = (single() ? r.height : ($('stars').getBoundingClientRect().top || r.bottom) - r.top) - m;
   const fits = (f: Focus) => {
-    const b = world.frameOf(pts, f, to.fit, to.shiftX);
+    const b = world.framer(f, to.fit, to.shiftX)(pts);
     return b.x0 >= left && b.x1 <= b.vw - m && b.y0 >= m && b.y1 <= bottom;
   };
   if (fits(want)) return want;
@@ -217,9 +217,10 @@ function clearOfSlip(want: Focus, keep: THREE.Box3 | null, subject: THREE.Box3 |
   const bottom = ($('stars').getBoundingClientRect().top || r.bottom) - r.top - m;
   for (let up = 0; up <= 1.6; up += 0.05) {
     const f = { ...want, y: want.y + up };
-    const a = world.frameOf(kept, f, bookTo.fit, bookTo.shiftX);
+    const frame = world.framer(f, bookTo.fit, bookTo.shiftX);
+    const a = frame(kept);
     if (a.x0 < right && a.y0 < under) continue;
-    const b = world.frameOf(looked, f, bookTo.fit, bookTo.shiftX);
+    const b = frame(looked);
     if (b.x0 >= right && b.x1 <= b.vw - m && b.y1 <= bottom) return f;
   }
   return want;
@@ -247,9 +248,9 @@ function nearShot(a: Active): Focus {
   const pages = [-6.05, 6.05].flatMap((x) => [-3.33, 3.33].map((z) => new THREE.Vector3(x, 0, z)));
   const standing = [...a.life.set.pieces.keys()].map((id) => a.life.focusBox(id)).filter((box): box is THREE.Box3 => !!box && !box.isEmpty()).map(corners);
   const parts = [...standing, ...pages.map((p) => [p])], every = parts.flat();
-  const frame = (pts: THREE.Vector3[], f: Focus) => world.frameOf(pts, f, bookTo.fit, bookTo.shiftX);
-  const fits = (f: Focus) => parts.every((pts) => {
-    const b = frame(pts, f);
+  const view = (f: Focus) => world.framer(f, bookTo.fit, bookTo.shiftX);
+  const fits = (frame: ReturnType<typeof view>) => parts.every((pts) => {
+    const b = frame(pts);
     return b.x0 >= m && b.x1 <= b.vw - m && b.y0 >= m && b.y1 <= bottom && !covered.some((c) => b.x0 < c.x1 && b.x1 > c.x0 && b.y0 < c.y1 && b.y1 > c.y0);
   });
   /** at this zoom: of the aims that fit, the one that sets the book nearest the middle of the table */
@@ -257,8 +258,9 @@ function nearShot(a: Active): Focus {
     let best: Focus | null = null, off = Infinity;
     for (let x = -2; x <= 9; x += 0.25) for (let y = 0; y <= 4; y += 0.25) {
       const f = { x, y, z: 0.2, k };
-      if (!fits(f)) continue;
-      const b = frame(every, f);
+      const frame = view(f);
+      if (!fits(frame)) continue;
+      const b = frame(every);
       const d = Math.abs(b.x0 + b.x1 - b.vw) + Math.abs(b.y0 + b.y1 - bottom - m);
       if (d < off) { off = d; best = f; }
     }

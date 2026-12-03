@@ -181,8 +181,22 @@ function retire(a: Active | null) {
   a.life.dispose();
   a.card.remove();
 }
+/**
+ * Only the page being read and the pages either side of it are kept built (about a third of the graphics
+ * memory of building them all); the neighbours are cut in small steps once the page has settled.
+ */
+let warmCall: gsap.core.Tween | null = null;
+function keepNear(i: number) {
+  world.keepOnly(i - 1, i + 1);
+  warmCall?.kill();
+  warmCall = gsap.delayedCall(1.2, () => {
+    for (const j of [i + 1, i - 1]) if (j >= 0 && j <= last) world.prepare(j).catch(() => {});
+  });
+}
+
 function arrive(a: Active, step: number, entrances = true, slipFrom?: number) {
   active = a;
+  keepNear(a.i);
   if (root.classList.contains('finale')) { root.classList.remove('finale'); placeBook(true); }
   a.card.show();
   a.card.setStep(step, true, slipFrom);
@@ -235,7 +249,6 @@ async function changeSpread(dir: 1 | -1) {
   await tweenWorld({ pos: to }, TURN);
   const h0 = landed();
   retire(A);
-  world.prepare(to + 1).catch(() => {});
   arrive(B, state.step, true, h0);
 }
 
@@ -255,6 +268,7 @@ async function shut(edge: 'front' | 'back') {
 
 async function closeBook() {
   await shut('back');
+  world.keepOnly(last, last);
   state = { kind: 'end' };
   hud();
   announce();
@@ -272,6 +286,7 @@ async function toCover() {
   world.edge = 'front';
   world.pos = 0;
   world.closed = 1;
+  world.keepOnly(0, 1);
   world.display();
   state = { kind: 'cover' };
   hud();
@@ -576,16 +591,18 @@ async function jumpTo(k: number) {
     return;
   }
   const A = active, from = state.i;
-  for (let j = Math.min(from, k); j <= Math.max(from, k); j++) await world.prepare(j);
   await unfocus();
   A.life.leave();
-  const B = await activate(k);
+  // the page it lands on is cut while the pages flip by (the pages between are only riffled past, as
+  // printed paper, unless they happen to be built already)
+  const ready = activate(k);
   state = { kind: 'spread', i: k, step: 0 };
   hud();
   sound.rustle();
   const t = Math.min(3.4, 1.0 + 0.6 * Math.abs(k - from));
   const landed = holdVerse(A, t);
   await tweenWorld({ pos: k }, t);
+  const B = await ready;
   const h0 = landed();
   retire(A);
   arrive(B, 0, true, h0);
@@ -704,8 +721,9 @@ async function boot() {
   announce();
   root.classList.remove('is-loading');
   gsap.to(loader, { opacity: 0, duration: 0.7, onComplete: () => loader.remove() });
-  // warm every spread in the background, one at a time so the host isn't flooded, nearest pages first
-  for (let i = 1; i < story.length; i++) await world.prepare(i).catch(() => {});
+  // the first page after the cover is cut while the reader looks at the cover; the rest as they come near
+  await sleep(1500);
+  world.prepare(1).catch(() => {});
 }
 void boot();
 

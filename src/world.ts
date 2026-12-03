@@ -12,6 +12,9 @@
  *   closed  0 open .. 1 shut, with `edge` saying whether the front or back cover is moving
  */
 import * as THREE from 'three';
+import { type Clean, cutCard } from './diecut';
+import type { CutDone, CutJob } from './diecut.worker';
+import CutWorker from './diecut.worker?worker&inline';
 import { paintBackCover, paintFrontCover, paintFrontCoverArt, paintSpread } from './pages';
 import { Pop, REINDEER, Spread, story } from './story';
 
@@ -68,136 +71,64 @@ function loadImage(src: string) {
   return imgCache.get(src)!;
 }
 
-/** a cutout with a cream die-cut margin, plus a white silhouette for the paper back */
-/**
- * Clear loose islands of paint from a cut-out, exactly (pixel by pixel, not by box).
- * keep: islands smaller than this share of the biggest one go. top: only islands in the upper half
- * (stray dots left over the top of a fireplace, not the ash and logs on its hearth).
- */
-function despeckle(src: HTMLImageElement | HTMLCanvasElement, keep = 0.01, top = false) {
-  const full = document.createElement('canvas');
-  full.width = src.width; full.height = src.height;
-  const fg = full.getContext('2d')!;
-  fg.drawImage(src, 0, 0);
-  const k = Math.min(1, 512 / Math.max(src.width, src.height));
-  const W = Math.max(1, Math.round(src.width * k)), H = Math.max(1, Math.round(src.height * k));
-  const small = document.createElement('canvas');
-  small.width = W; small.height = H;
-  const sg = small.getContext('2d', { willReadFrequently: true })!;
-  sg.drawImage(src, 0, 0, W, H);
-  const a = sg.getImageData(0, 0, W, H).data;
-  const lab = new Int32Array(W * H);
-  const comps: { area: number; cy: number }[] = [];
-  for (let i = 0; i < W * H; i++) {
-    if (lab[i] || a[i * 4 + 3] < 128) continue;
-    const id = comps.length + 1;
-    let area = 0, sy = 0;
-    const stack = [i]; lab[i] = id;
-    while (stack.length) {
-      const q = stack.pop()!, x = q % W, y = (q / W) | 0;
-      area++; sy += y;
-      for (const n of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q - W, q + W]) {
-        if (n >= 0 && n < W * H && !lab[n] && a[n * 4 + 3] >= 128) { lab[n] = id; stack.push(n); }
-      }
-    }
-    comps.push({ area, cy: sy / area / H });
-  }
-  const big = Math.max(0, ...comps.map((c) => c.area));
-  const drop = comps.map((c) => c.area < big * keep && (!top || c.cy < 0.5));
-  if (!drop.some(Boolean)) return full;
-  // a mask of the islands that go (grown by a pixel so their soft edges go too), cut out of the picture
-  const mask = document.createElement('canvas');
-  mask.width = W; mask.height = H;
-  const mg = mask.getContext('2d')!;
-  const md = mg.createImageData(W, H);
-  for (let i = 0; i < W * H; i++) {
-    const l = lab[i];
-    if (!l || !drop[l - 1]) continue;
-    const x = i % W, y = (i / W) | 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const xx = x + dx, yy = y + dy;
-      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
-      const j = (yy * W + xx) * 4;
-      const lj = lab[yy * W + xx];
-      if (lj && !drop[lj - 1]) continue; // never bite into a piece that stays
-      md.data[j + 3] = 255;
-    }
-  }
-  mg.putImageData(md, 0, 0);
-  fg.globalCompositeOperation = 'destination-out';
-  fg.drawImage(mask, 0, 0, full.width, full.height);
-  fg.globalCompositeOperation = 'source-over';
-  return full;
-}
-
-function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean: boolean | 'top' | 'main' = false, trim = false) {
-  let img: HTMLImageElement | HTMLCanvasElement =
-    clean === 'main' ? despeckle(src, 0.25) : clean === 'top' ? despeckle(src, 0.01, true) : clean ? despeckle(src) : src;
-  if (disc) {
-    // a round paper disc cut from the picture (a full moon)
-    const r = disc[2] * src.width, d = Math.round(r * 2);
-    const c = document.createElement('canvas');
-    c.width = c.height = d;
-    const g = c.getContext('2d')!;
-    g.beginPath(); g.arc(d / 2, d / 2, d / 2 - 1, 0, Math.PI * 2); g.clip();
-    g.drawImage(img, disc[0] * src.width - r, disc[1] * src.height - r, d, d, 0, 0, d, d);
-    img = c;
-  }
-  const sx = crop ? Math.round(img.width * crop[0]) : 0;
-  const sw = crop ? Math.round(img.width * (crop[1] - crop[0])) : img.width;
-  // a card that stands on the page is cut off just below its lowest painted pixel, so its feet touch the
-  // paper (a row of trees cut in half can leave a band of clear sky under the trees on one side)
-  let srcH = img.height;
-  if (trim) {
-    const q = Math.min(1, 384 / Math.max(sw, img.height));
-    const tw = Math.max(1, Math.round(sw * q)), th = Math.max(1, Math.round(img.height * q));
-    const probe = document.createElement('canvas');
-    probe.width = tw; probe.height = th;
-    const pg = probe.getContext('2d', { willReadFrequently: true })!;
-    pg.drawImage(img, sx, 0, sw, img.height, 0, 0, tw, th);
-    const d = pg.getImageData(0, 0, tw, th).data;
-    let low = th - 1;
-    search: for (; low > 0; low--) for (let x = 0; x < tw; x++) if (d[(low * tw + x) * 4 + 3] > 96) break search;
-    srcH = Math.min(img.height, Math.ceil(((low + 2) / th) * img.height));
-  }
-  const keep = srcH / img.height;
-  const max = 2048;
-  const k = Math.min(1, max / Math.max(sw, srcH));
-  const iw = Math.round(sw * k), ih = Math.round(srcH * k);
-  const border = Math.max(3, Math.round(Math.max(iw, ih) * 0.008));
-  const pad = border + 2;
-  const cw = iw + pad * 2, ch = ih + pad * 2;
-  const tint = document.createElement('canvas');
-  tint.width = cw; tint.height = ch;
-  const t = tint.getContext('2d')!;
-  t.drawImage(img, sx, 0, sw, srcH, pad, pad, iw, ih);
-  t.globalCompositeOperation = 'source-in';
-  t.fillStyle = '#f4ead3';
-  t.fillRect(0, 0, cw, ch);
-
-  const front = document.createElement('canvas');
-  front.width = cw; front.height = ch;
-  const f = front.getContext('2d')!;
-  for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) f.drawImage(tint, Math.cos(a) * border, Math.sin(a) * border);
-  f.drawImage(img, sx, 0, sw, srcH, pad, pad, iw, ih);
-
-  const sil = document.createElement('canvas');
-  sil.width = cw; sil.height = ch;
-  const s = sil.getContext('2d')!;
-  s.fillStyle = '#000'; s.fillRect(0, 0, cw, ch);
-  const white = document.createElement('canvas');
-  white.width = cw; white.height = ch;
-  const wc = white.getContext('2d')!;
-  wc.drawImage(front, 0, 0);
-  wc.globalCompositeOperation = 'source-in';
-  wc.fillStyle = '#fff'; wc.fillRect(0, 0, cw, ch);
-  s.drawImage(white, 0, 0);
-
-  const map = new THREE.CanvasTexture(front);
+/** a cutout with a cream die-cut margin, plus a white silhouette for the paper back (on this thread) */
+function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean: Clean = false, trim = false) {
+  const mk = (w: number, h: number) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const { front, sil, aspect, padY, keep } = cutCard(mk, src, crop, disc, clean, trim);
+  const map = new THREE.CanvasTexture(front as HTMLCanvasElement);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
-  const alpha = new THREE.CanvasTexture(sil);
-  return { map, alpha, aspect: cw / ch, padY: pad / ch, sil, keep };
+  const alpha = new THREE.CanvasTexture(sil as HTMLCanvasElement);
+  return { map, alpha, aspect, padY, sil: sil as HTMLCanvasElement, keep };
+}
+
+// ---------------- the same die-cut, in a worker
+
+/** raw pixels as a texture (top row first, as a canvas would be, so it is flipped on upload like one) */
+function pixelTex(d: ImageData, srgb: boolean) {
+  const t = new THREE.DataTexture(new Uint8Array(d.data.buffer), d.width, d.height, THREE.RGBAFormat);
+  t.flipY = true;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+let cutter: Worker | null | undefined;
+const pending = new Map<number, (d: CutDone) => void>();
+let jobs = 0;
+function worker(): Worker | null {
+  if (cutter !== undefined) return cutter;
+  try {
+    if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') throw new Error('no OffscreenCanvas');
+    cutter = new CutWorker();
+    cutter.onmessage = (e: MessageEvent<CutDone>) => { pending.get(e.data.id)?.(e.data); pending.delete(e.data.id); };
+    // a worker that cannot run (blocked, or no 2D OffscreenCanvas): every card is cut here instead
+    cutter.onerror = () => { cutter = null; pending.forEach((r, id) => r({ id, error: 'worker failed' })); pending.clear(); };
+  } catch { cutter = null; }
+  return cutter;
+}
+/** die-cut a card in the worker when there is one, else on this thread */
+async function dieCutAsync(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean: Clean = false, trim = false) {
+  const w = worker();
+  if (w) {
+    const bmp = await createImageBitmap(src);
+    const id = ++jobs;
+    const done = await new Promise<CutDone>((res) => {
+      pending.set(id, res);
+      const job: CutJob = { id, bmp, crop, disc, clean, trim };
+      w.postMessage(job, [bmp]);
+    });
+    if (!done.error && done.front && done.back && done.pick) {
+      const sil = document.createElement('canvas');
+      sil.width = done.pick.width; sil.height = done.pick.height;
+      sil.getContext('2d', { willReadFrequently: true })!.putImageData(done.pick, 0, 0);
+      return { map: pixelTex(done.front, true), alpha: pixelTex(done.back, false), aspect: done.aspect!, padY: done.padY!, sil, keep: done.keep! };
+    }
+  }
+  return dieCut(src, crop, disc, clean, trim);
 }
 
 function canvasTex(c: HTMLCanvasElement) {
@@ -280,8 +211,10 @@ export class SceneSet {
     for (const [pi, pop] of this.spread.pops.entries()) {
       const img = imgs[pi];
       if (!img) continue; // still missing after the retries: leave this one card out, keep the spread
+      // one card at a time, letting a frame through between them, so building a spread never stalls the page
+      if (pi > 0) await breathe();
       const standing = !pop.stick && !pop.on && !pop.y && !pop.disc;
-      const { map, alpha, aspect, padY, sil, keep } = dieCut(img, pop.crop, pop.disc, pop.despeck, standing);
+      const { map, alpha, aspect, padY, sil, keep } = await dieCutAsync(img, pop.crop, pop.disc, pop.despeck, standing);
       const h = pop.h * keep * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
@@ -568,7 +501,47 @@ export class SceneSet {
     this.sides['-1'].visible = v;
     this.sides['1'].visible = v;
   }
+
+  /** every texture of this spread's cards (for uploading ahead of time, or freeing) */
+  textures() {
+    const out = new Set<THREE.Texture>();
+    for (const k of ['-1', '1'] as const) this.sides[k].traverse((o) => {
+      if (o.userData.fx) return;
+      const mesh = o as THREE.Mesh;
+      const mats = mesh.material ? (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) : [];
+      if (mesh.customDepthMaterial) mats.push(mesh.customDepthMaterial);
+      for (const m of mats) for (const t of [(m as THREE.MeshLambertMaterial).map, (m as THREE.MeshLambertMaterial).alphaMap]) if (t) out.add(t);
+    });
+    return out;
+  }
+
+  /** free everything this spread holds on the graphics card (its cards, their pictures, the tags) */
+  dispose() {
+    const free = (o: THREE.Object3D) => {
+      // effects borrow textures shared by every spread: they are only let go of, never freed
+      if (o.userData.fx) return;
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      const mats = mesh.material ? (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) : [];
+      if (mesh.customDepthMaterial) mats.push(mesh.customDepthMaterial);
+      for (const m of mats) {
+        for (const t of [(m as THREE.MeshLambertMaterial).map, (m as THREE.MeshLambertMaterial).alphaMap]) t?.dispose();
+        m.dispose();
+      }
+      o.children.forEach(free);
+    };
+    for (const k of ['-1', '1'] as const) {
+      free(this.sides[k]);
+      this.sides[k].removeFromParent();
+    }
+    this.light?.dispose();
+    this.fronts.length = 0;
+    this.pieces.clear();
+  }
 }
+
+/** give the page a frame to breathe between heavy steps (a task boundary, so a frame can be drawn) */
+const breathe = () => new Promise<void>((r) => setTimeout(r, 0));
 
 // ---------------------------------------------------------------- the world
 
@@ -827,22 +800,55 @@ export class World {
     this.dirty = true;
   }
 
-  /** build a spread's pop-ups (loads its images); cached */
+  /** build a spread's pop-ups (loads its images); cached until it is released */
   prepare(i: number): Promise<SceneSet> {
     if (i < 0 || i >= story.length) return Promise.reject(new Error('no spread'));
     if (!this.building.has(i)) {
       const set = new SceneSet(story[i], i);
-      const job = set.build().then(() => {
+      const job = set.build().then(async () => {
+        if (this.building.get(i) !== job) { set.dispose(); throw new Error('released while building'); }
         this.root.add(set.sides['-1'], set.sides['1']);
         set.setVisible(false);
         this.sets.set(i, set);
+        await breathe();
         this.page(i);
+        void this.upload(set);
         return set;
       });
       this.building.set(i, job);
-      job.catch(() => this.building.delete(i)); // try again next time it is asked for
+      job.catch(() => { if (this.building.get(i) === job) this.building.delete(i); }); // try again next time it is asked for
     }
     return this.building.get(i)!;
+  }
+
+  /**
+   * Send a spread's pictures to the graphics card ahead of time, one per task, so the first frame that
+   * shows them (a page turn) doesn't have to stop and upload a dozen large textures at once.
+   */
+  private async upload(set: SceneSet) {
+    for (const t of set.textures()) {
+      if (this.sets.get(set.index) !== set) return; // released meanwhile
+      this.renderer.initTexture(t);
+      await breathe();
+    }
+  }
+
+  /**
+   * Keep only the spreads from lo to hi built; free the rest from the graphics card (their pictures are
+   * cut again if the reader comes back). The page paper of a spread far away is let go of the card as
+   * well, but its canvas is kept, with anything printed on it.
+   */
+  keepOnly(lo: number, hi: number) {
+    for (const [i, set] of [...this.sets]) {
+      if (i >= lo && i <= hi) continue;
+      this.sets.delete(i);
+      this.building.delete(i);
+      set.dispose();
+    }
+    // a build still under way for a spread now out of reach is dropped when it finishes
+    for (const i of [...this.building.keys()]) if (i < lo || i > hi) this.building.delete(i);
+    for (const [i, tex] of this.pageTex) if (i < lo || i > hi) tex.dispose();
+    this.dirty = true;
   }
 
   // ---------------- per-frame pose

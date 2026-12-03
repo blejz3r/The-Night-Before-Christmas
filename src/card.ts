@@ -8,6 +8,10 @@ import { story, type Spread } from './story';
  * left to right as they come, like the gold lettering at the end of the book.
  */
 export class VerseCard {
+  /** the verses set on the slip, to be measured again when the slip changes size */
+  private static mounted = new Set<VerseCard>();
+  static remeasure() { VerseCard.mounted.forEach((c) => c.measure()); }
+
   readonly el: HTMLElement;
   private blocks: HTMLElement[] = [];
   private shown = new Set<number>();
@@ -71,8 +75,14 @@ export class VerseCard {
 
   mount(host: HTMLElement) {
     if (this.el.parentElement !== host) host.appendChild(this.el);
+    VerseCard.mounted.add(this);
+    this.measure();
+  }
+
+  private measure() {
     // the verse block is as wide as the spread's longest line and sits centred on the slip, so the
-    // lines keep the same left edge on every step of a spread
+    // lines keep the same left edge on every step of a spread. On a phone the screen caps that width, so it
+    // is taken again on every resize: kept, the narrow width would cut lines short in the wide layout
     const was = this.blocks.map((b) => b.style.display);
     this.blocks.forEach((b) => { b.style.display = 'block'; });
     this.el.style.width = 'max-content';
@@ -93,6 +103,7 @@ export class VerseCard {
   }
 
   remove() {
+    VerseCard.mounted.delete(this);
     gsap.killTweensOf(this.el);
     this.el.remove();
   }

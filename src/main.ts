@@ -65,6 +65,7 @@ function layout() {
   room?.hideProps(single());
   verseFades();
   fitSlip();
+  VerseCard.remeasure();
   placeBook(false);
 }
 

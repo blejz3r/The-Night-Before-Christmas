@@ -280,7 +280,17 @@ button:focus-visible, a:focus-visible, .again.ring { outline: 2px solid #f3cf72;
 #app.single .hud-top { top: max(10px, env(safe-area-inset-top)); }
 #app.single .icon-btn { width: 38px; height: 38px; }
 #app.single .pill-btn { height: 38px; font-size: 15px; }
-#app.single .hint { bottom: 12%; }
+#app.single .hint { bottom: max(108px, 14%); }
+/* a quiet line on the phone cover, between "Tap to open" and the stars */
+.phone-note {
+  display: none; position: fixed; left: 24px; right: 24px; bottom: max(64px, calc(env(safe-area-inset-bottom) + 52px));
+  max-width: 300px; margin: 0 auto; text-align: center; text-wrap: balance; pointer-events: none;
+  font: italic 14px/1.35 var(--serif); color: #e9d6a6; text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+}
+#app.single[data-state='cover']:not(.is-loading) .phone-note { display: block; }
+#app.single .below.more-above { -webkit-mask-image: linear-gradient(transparent, #000 28px); mask-image: linear-gradient(transparent, #000 28px); }
+#app.single .below.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+#app.single .below.more-above.more-below { -webkit-mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 
 .slip.flow {
   position: relative; left: auto; bottom: auto; translate: none; width: auto; max-width: 560px; margin: 0 auto;

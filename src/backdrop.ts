@@ -16,12 +16,16 @@ import type { World } from './world';
  */
 export class Backdrop {
   private group = new THREE.Group();
+  /** the candle, ornaments and pine cones: put away on phones, where they'd crowd the book */
+  private props = new THREE.Group();
+  private propsHidden = false;
   private stops: (() => void)[] = [];
   private layers: HTMLElement[] = [];
 
   constructor(private world: World, host: HTMLElement) {
     this.group.name = 'backdrop';
     world.scene.add(this.group);
+    this.group.add(this.props);
     // a soft vignette and a whisper of grain over everything (pointer-transparent, under the HUD)
     const vignette = document.createElement('div');
     vignette.className = 'room-vignette';
@@ -39,6 +43,15 @@ export class Backdrop {
     this.world.scene.remove(this.group);
     this.layers.forEach((l) => l.remove());
     document.documentElement.classList.remove('has-room');
+  }
+
+  /** hide or show the things on the table (the candle's light stays, so the page is lit the same) */
+  hideProps(hide: boolean) {
+    this.propsHidden = hide;
+    this.props.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh || (o as THREE.Sprite).isSprite) o.visible = !hide;
+    });
+    this.world.request();
   }
 
   // ---------------------------------------------------------------- the table
@@ -181,12 +194,12 @@ export class Backdrop {
       const sh = flatGlow(m.size.x * 1.5 + 0.4, m.size.z * 1.5 + 0.4, 'rgba(8,4,2,.55)', 'rgba(8,4,2,0)', THREE.NormalBlending);
       sh.position.set(x + 0.12, TABLE + 0.004, z + 0.18);
       sh.renderOrder = -1;
-      this.group.add(sh, m.holder);
-      this.world.request();
+      this.props.add(sh, m.holder);
+      this.hideProps(this.propsHidden); // a model may arrive after the switch
       return m;
     };
     const candle = await place('room/models/candle.glb.json', 2.15, 4.4, 7.05, -0.5);
-    if (candle) this.flame(candle.holder, candle.size.y);
+    if (candle) { this.flame(candle.holder, candle.size.y); this.hideProps(this.propsHidden); }
     // (an ornament's height includes its hanging loop, about half again the ball)
     await place('room/models/ornament.glb.json', 2.3, -9.0, 2.8, 0.5, { lie: 1.45 });
     await place('room/models/ornament.glb.json', 1.7, -7.0, 4.6, 2.3, { lie: 1.5 });

@@ -38,12 +38,29 @@ const world = new World($('world') as unknown as HTMLCanvasElement);
 world.drift = !reducedFlag;
 // the room around the book (a component of its own: ?room=0 leaves the book on the plain table)
 const room = new URLSearchParams(location.search).get('room') !== '0' ? new Backdrop(world, root) : null;
+/** phones: a soft fade on whichever edge of the verse box has more verse beyond it */
+function verseFades() {
+  const over = below.scrollHeight - below.clientHeight;
+  below.classList.toggle('more-above', below.scrollTop > 2);
+  below.classList.toggle('more-below', over - below.scrollTop > 2);
+}
+below.addEventListener('scroll', verseFades, { passive: true });
+// phones: as the slip lengthens (or the box changes size), keep the newest line in view
+const followVerse = new ResizeObserver(() => {
+  if (!single()) return;
+  below.scrollTo({ top: below.scrollHeight - below.clientHeight, behavior: reduced() ? 'auto' : 'smooth' });
+  verseFades();
+});
+followVerse.observe(slip);
+followVerse.observe(below);
 function layout() {
   root.classList.toggle('single', single());
   // the reading slip stays in one place: under the book on desktop, under the diorama on phones
   const host = single() ? below : cards;
   if (slip.parentElement !== host) host.appendChild(slip);
   slip.classList.toggle('flow', single());
+  room?.hideProps(single());
+  verseFades();
   // phones: lean in so the pop-ups fill the width (the outer page margins crop a little)
   world.raise = 0;
   fitSlip();
@@ -180,7 +197,7 @@ function hud() {
   if (state.kind !== 'spread' && root.classList.contains('finale')) { root.classList.remove('finale'); placeBook(false); }
 }
 function announce() {
-  if (state.kind === 'cover') live.textContent = '’Twas the Night Before Christmas, by Clement Clarke Moore, 1823. A pop-up storybook. Press the right arrow, space, or tap to open.';
+  if (state.kind === 'cover') live.textContent = '’Twas the Night Before Christmas, by Clement Clarke Moore, 1823. A pop-up storybook. Press the right arrow, space, or tap to open.' + (single() ? ` ${$('phone-note').textContent}` : '');
   else if (state.kind === 'end') live.textContent = 'The End. Press Read again to return to the cover.';
   else if (active) {
     const sp = story[state.i];

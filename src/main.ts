@@ -7,7 +7,7 @@ import gsap from 'gsap';
 import * as THREE from 'three';
 import { Sound } from './audio';
 import { Backdrop } from './backdrop';
-import { tearSlip, VerseCard } from './card';
+import { capOverflow, tearSlip, VerseCard } from './card';
 import { SpreadLife } from './life';
 import { NARRATION } from './narration';
 import { WORD_TIMES } from './narration-words';
@@ -87,7 +87,7 @@ function measureSlip() {
     text.appendChild(c.el);
     c.el.querySelectorAll<HTMLElement>('.stanza').forEach((b) => { b.style.display = 'block'; });
     const r = probe.getBoundingClientRect();
-    w = Math.max(w, r.width / 100);
+    w = Math.max(w, (r.width + capOverflow(c.el)) / 100);
     h = Math.max(h, r.height / 100);
     c.remove();
   }
@@ -95,8 +95,9 @@ function measureSlip() {
   return { w, h };
 }
 /**
- * Desktop: the verse is set as large as the slip's column allows (at most 35% of the width, so the book
- * keeps the larger share, and short enough to clear the page stars), between 16 and 23 px.
+ * Desktop: the verse is set as large as the slip's column allows (at most 41% of the width, so the book
+ * keeps the larger share, and short enough to clear the page stars), between 16 and 22 px: about 20 px
+ * at 1440 x 900, 18 at 1280 x 800 and 22 at 1920 x 1080.
  * Phones keep their own flowing slip.
  */
 function fitSlip() {
@@ -104,7 +105,7 @@ function fitSlip() {
   slipEm ??= measureSlip();
   const top = slip.getBoundingClientRect().top;
   const floor = $('stars').getBoundingClientRect().top || innerHeight - 70;
-  const fs = Math.max(16, Math.min(23, (innerWidth * 0.35) / slipEm.w, (floor - top - 18) / slipEm.h));
+  const fs = Math.max(16, Math.min(22, (innerWidth * 0.41) / slipEm.w, (floor - top - 18) / slipEm.h));
   slip.style.fontSize = `${fs.toFixed(2)}px`;
   slip.style.width = `${Math.ceil(slipEm.w * fs + 2)}px`;
 }
@@ -282,6 +283,8 @@ function arrive(a: Active, step: number, entrances = true, slipFrom?: number) {
   focusStep();
 }
 
+/** the spread a cover is opening onto, until it lands (its verse may already be read aloud) */
+let opening: Active | null = null;
 async function openOnto(i: number, step: number, edge: 'front' | 'back') {
   const a = await activate(i, true, step);
   world.edge = edge;
@@ -292,8 +295,15 @@ async function openOnto(i: number, step: number, edge: 'front' | 'back') {
   hud();
   sound.rustle();
   root.classList.remove('is-closed');
-  if (narrating) gsap.delayedCall(reduced() ? 0 : COVER - 0.6, syncNarration);
+  // reading aloud, the voice starts a little before the cover lands: the verse comes onto the slip with
+  // it, so the first word ("’Twas") is lit as it is said rather than once the book has opened
+  opening = a;
+  if (narrating) gsap.delayedCall(reduced() ? 0 : COVER - 0.6, () => {
+    if (narrating && opening === a) { a.card.show(); a.card.setStep(step, true); }
+    syncNarration();
+  });
   await tweenWorld({ closed: 0 }, COVER);
+  opening = null;
   arrive(a, step);
 }
 
@@ -595,8 +605,9 @@ addEventListener('book:look', (e) => {
 
 // light each word as it is read
 world.onTick(() => {
-  if (!active) return;
-  active.card.highlight(narrating && !audio.paused ? audio.currentTime : null);
+  const a = active ?? opening;
+  if (!a) return;
+  a.card.highlight(narrating && !audio.paused ? audio.currentTime : null);
 });
 audio.addEventListener('ended', () => { if (narrating && state.kind === 'spread') next(); });
 

@@ -36,21 +36,26 @@ export class VerseCard {
         words.forEach((word, w) => {
           const span = document.createElement('span');
           span.className = 'w';
-          // the spread's first letter hangs in the margin as a two-line drop cap, so every line keeps one left edge
+          // the spread's first letter is a drop cap two lines tall, set into the text with the rest of its word
+          // tight against it. It lives inside the word's own span, so "’Twas" is one word to the narrator's
+          // highlight (it used to light late, as "was")
+          let cap: HTMLElement | null = null;
           if (i === 0 && k === 0 && w === 0) {
             const m = word.match(/^([^A-Za-z]*[A-Za-z])(.*)$/);
             if (m) {
-              const cap = document.createElement('span');
+              cap = document.createElement('span');
               cap.className = 'dropcap';
-              // an opening quote or apostrophe hangs small beside the capital, as in old printed books
+              // an opening quote or apostrophe stands small beside the capital, as in old printed books
               const lead = m[1].slice(0, -1);
               if (lead) { const q = document.createElement('i'); q.textContent = lead; cap.appendChild(q); }
               cap.appendChild(document.createTextNode(m[1].slice(-1)));
-              line.appendChild(cap);
               word = m[2];
+              line.classList.add('capped');
+              span.classList.add('capword');
             }
           }
-          span.textContent = word;
+          if (cap) span.append(cap, word);
+          else span.textContent = word;
           line.appendChild(span);
           if (w < words.length - 1) line.appendChild(document.createTextNode(' '));
           const t = times?.[i]?.[k]?.[w];
@@ -72,7 +77,7 @@ export class VerseCard {
     const was = this.blocks.map((b) => b.style.display);
     this.blocks.forEach((b) => { b.style.display = 'block'; });
     this.el.style.width = 'max-content';
-    const px = this.el.getBoundingClientRect().width;
+    const px = this.el.getBoundingClientRect().width + capOverflow(this.el);
     const fs = parseFloat(getComputedStyle(this.el).fontSize) || 16;
     this.blocks.forEach((b, k) => { b.style.display = was[k]; });
     this.el.style.width = px > 0 ? `${(px / fs + 0.1).toFixed(2)}em` : '';
@@ -156,6 +161,16 @@ export class VerseCard {
   verse(j: number) {
     return this.def.steps[j].lines.join(' ');
   }
+}
+
+/**
+ * How far the line beside the drop cap reaches past the verse block: a max-content width leaves out the
+ * cap, which the second line also runs beside, so a long second line would hang over the block's edge.
+ */
+export function capOverflow(verse: HTMLElement) {
+  let over = 0;
+  verse.querySelectorAll<HTMLElement>('.ln.capped, .ln.capped + .ln').forEach((ln) => { over = Math.max(over, ln.scrollWidth - ln.clientWidth); });
+  return over;
 }
 
 /** the torn edge of the slip: drawn once, the same paper for the whole story */

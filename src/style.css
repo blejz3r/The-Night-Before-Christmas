@@ -71,7 +71,7 @@ html.has-room .table { background: #120b06; }
 /* -------------------------------------------------------------- the reading slip
    One torn paper slip beside the book, in the same place for the whole story. Its width and type size
    are set from the longest verse line (fitSlip in main.ts), so a line of the poem is never broken;
-   every line starts on one left edge and the drop cap hangs in the margin. */
+   every line starts on one left edge, and the drop cap is set into the first two lines. */
 .cards { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 .slip {
   /* a column of its own at the top left, growing down as the verse goes on; the book has the rest
@@ -93,7 +93,7 @@ html.has-room .table { background: #120b06; }
 }
 .slip-text {
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr);
-  padding: 1.05em 1.15em 1.2em 3em;
+  padding: 1.05em 1.3em 1.2em 1.45em;
 }
 .verse { grid-area: 1 / 1; align-self: center; justify-self: start; max-width: 100%; }
 .slip-head {
@@ -103,19 +103,22 @@ html.has-room .table { background: #120b06; }
 }
 .slip-head span:first-child { font-style: normal; text-transform: uppercase; letter-spacing: .16em; font-size: .86em; }
 .slip-head i { flex: 0 0 1.4em; height: 1px; background: currentColor; opacity: .45; }
-.stanza { margin: 0 0 .75em; }
+.stanza { margin: 0 0 .75em; display: flow-root; }
 .stanza:last-of-type { margin-bottom: 0; }
 /* one left edge for every line; on desktop a verse line is never broken (the slip is sized for the longest);
    on a phone a line too long for the screen wraps with a hanging indent */
 .ln { display: block; position: relative; padding-left: 1.1em; text-indent: -1.1em; }
 .slip:not(.flow) .ln { white-space: nowrap; }
 .nb { white-space: nowrap; }
+/* the first two lines run beside the drop cap: no hanging indent there, or they would slide under it */
+.ln.capped, .ln.capped + .ln { padding-left: 0; text-indent: 0; }
 .dropcap {
-  position: absolute; right: calc(100% + .05em); top: .02em;
-  font-size: 3.05em; line-height: 1; text-indent: 0;
+  float: left; font-size: 2.62em; line-height: .86; margin: .09em .01em 0 -.02em; text-indent: 0;
   color: #a4202c; text-shadow: 1px 1px 0 rgba(110, 20, 20, .22);
+  border-radius: .08em; transition: background-color .18s, box-shadow .18s;
 }
 .dropcap i { font-style: normal; font-size: .42em; vertical-align: .95em; margin-right: .04em; }
+.verse.following .w.reading .dropcap { background-color: rgba(255, 205, 96, .7); box-shadow: 0 0 0 .04em rgba(255, 205, 96, .7); }
 /* words follow the narrator: upcoming words wait in lighter ink, the spoken word is marked like a highlighter pen */
 .w { border-radius: .22em; transition: background-color .18s, color .25s, box-shadow .18s; }
 /* 0.75 keeps the waiting words lighter than the read ones and still 5.4:1 on the paper (WCAG AA) */
@@ -296,7 +299,7 @@ button:focus-visible, a:focus-visible, .again.ring { outline: 2px solid #f3cf72;
   position: relative; left: auto; bottom: auto; translate: none; width: auto; max-width: 560px; margin: 0 auto;
   font-size: clamp(14px, 3.85vw, 19px);
 }
-.slip.flow .slip-text { padding: .8em .9em .85em 2.35em; }
+.slip.flow .slip-text { padding: .8em .9em .85em 1.15em; }
 
 /* -------------------------------------------------------------- reduced motion */
 @media (prefers-reduced-motion: reduce) {

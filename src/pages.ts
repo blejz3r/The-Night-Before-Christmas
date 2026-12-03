@@ -367,6 +367,27 @@ function tracks(c: G, ctrl: number[][], ink: string) {
   }
 }
 
+/** a line of boot prints pressed into the snow along a path, left and right feet in turn */
+function footprints(c: G, ctrl: number[][], ink: string, step = 30) {
+  let side = 1;
+  for (let i = 0; i < ctrl.length - 1; i++) {
+    const [x0, y0] = ctrl[i], [x1, y1] = ctrl[i + 1];
+    const len = Math.hypot(x1 - x0, y1 - y0), ang = Math.atan2(y1 - y0, x1 - x0);
+    for (let d = 0; d < len; d += step) {
+      const t = d / len, x = x0 + (x1 - x0) * t - Math.sin(ang) * 9 * side, y = y0 + (y1 - y0) * t + Math.cos(ang) * 9 * side;
+      c.save(); c.translate(x, y); c.rotate(ang);
+      // the hollow of the print (a soft shadow inside) and the packed-snow lip catching the light below it
+      c.fillStyle = `rgba(${ink},.2)`;
+      c.beginPath(); c.ellipse(0, 0, 9, 5, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.ellipse(-11, 0, 5, 4, 0, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = 1.6;
+      c.beginPath(); c.ellipse(0.5, 1.2, 9, 5, 0, 0.2, Math.PI - 0.2); c.stroke();
+      c.restore();
+      side = -side;
+    }
+  }
+}
+
 /** a snow-dusted bush seen from above: a cluster of cut green paper with snow on its crown */
 function bush(c: G, r: () => number, x: number, y: number, s: number, ink: string) {
   const greens = ['#2f5f42', '#3a6e4d', '#285238'];
@@ -461,7 +482,11 @@ function ground(c: G, sp: Spread, r: () => number) {
     case 'roof':
       drifts(c, r, true, 8);
       cobbles(c, r, [[820, 640], [1100, 610], [1380, 660], [1640, 630], [1860, 660]], INK.night);
-      flakes(c, r, 40, INK.night);
+      // the narrator's boot prints, from the front of the yard up to the porch, and the runners of a sled
+      // drawn in from the right to where the sack of toys is set down
+      footprints(c, [[430, 905], [470, 780], [560, 650], [610, 520]], INK.night);
+      tracks(c, [[1880, 905], [1700, 870], [1520, 820], [1330, 790]], INK.night);
+      flakes(c, r, 40, INK.night, (x, y) => y > 480 && x > 380 && x < 680);
       grain(c, 0.45);
       break;
     case 'snow':
@@ -493,6 +518,8 @@ function ground(c: G, sp: Spread, r: () => number) {
         // the last page: holly along its front edge, tracks running off toward the sky (the closing words
         // are printed on the right page, so the snow there is left quiet)
         tracks(c, [[110, 780], [330, 720], [560, 650], [740, 570], [860, 480]], INK.night);
+        // boot prints from the cottage door out to the front of the page (someone stepped out to watch him go)
+        footprints(c, [[600, 690], [640, 760], [720, 820]], INK.night);
         holly(c, r, 90, 880, 868);
         holly(c, r, 1020, 1810, 868);
         flakes(c, r, 34, INK.night, (x, y) => x > 960 && y > 380);

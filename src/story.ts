@@ -45,6 +45,11 @@ export interface Pop {
    */
   flue?: [number, number, number, number];
   /**
+   * draw the picture mirrored left to right (a cut-out reused on another page faces the other way).
+   * Marks and crop are still given on the picture as painted.
+   */
+  mirror?: boolean;
+  /**
    * on the page a leaf is turning away from, stay flat and hidden until the leaf is this far over (0..1):
    * a pop-up that would otherwise stand up beside its own double on the page being left
    */
@@ -103,6 +108,14 @@ const S = (n: number, id: string) => `scenes/s${n}/s${n}-${id}.webp`;
 const MOON: [number, number, number] = [0.4995, 0.2735, 0.1425];
 /** a little wider, for taking it out of the village (its soft edge goes too; the hills are well clear) */
 const MOON_HOLE: [number, number, number] = [0.4995, 0.2735, 0.1425 * 1.04];
+/**
+ * single pieces cut from the wide rows (fractions of the picture's width; see Pop.crop): the holly sprigs
+ * and parcels along s4-gifts, and the three trees along s3-trees
+ */
+const CUT = {
+  hollyL: [0, 0.155], parcels: [0.26, 0.372], hollyR: [0.714, 0.811], giftPair: [0.811, 1],
+  pinePair: [0, 0.17], pineSmall: [0.503, 0.6], pineTall: [0.874, 1],
+} satisfies Record<string, [number, number]>;
 const P = (n: number, id: string, x: number, z: number, h: number, extra: Partial<Pop> = {}): Pop =>
   ({ id, src: S(n, id), x, z, h, ...extra });
 
@@ -189,6 +202,12 @@ export const story: Spread[] = [
       P(4, 'tree-right', 5.05, 1.2, 2.2, { idle: 'sway' }),
       // a pile of presents waiting in the snow (the gift pile from the hearth spreads)
       P(4, 'gifts', 2.55, 2.2, 0.78, { src: S(6, 'gifts') }),
+      // the front of the snowfield, low pieces at different depths so the eye has somewhere to walk:
+      // a pair of firs by the pond, holly along the front edge, a little fir where the tracks come in
+      P(4, 'firs', -1.3, 2.05, 1.75, { src: S(3, 'trees'), crop: CUT.pinePair }),
+      P(4, 'holly-l', -3.6, 2.7, 0.9, { src: S(4, 'gifts'), crop: CUT.hollyL }),
+      P(4, 'fir-small', 4.1, 2.45, 2.6, { src: S(3, 'trees'), crop: CUT.pineSmall, mirror: true }),
+      P(4, 'holly-r', 1.35, 2.8, 0.9, { src: S(4, 'gifts'), crop: CUT.hollyR }),
     ],
     steps: [
       { actions: ['nudge:village-l', 'nudge:village-r'], lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
@@ -219,13 +238,20 @@ export const story: Spread[] = [
       P(5, 'tree', 4.3, 1.35, 1.45, { idle: 'sway' }),
       // the sleigh's sack of toys, set down in the snow by the porch
       P(5, 'toys', 1.85, 1.75, 0.72, { src: S(6, 'gifts') }),
+      // the yard in front of the house: snowy pines at the corner, two parcels half in the snow by the path,
+      // a sprig of holly, a snowman on the lawn and a tall fir (all low, well clear of the house and its roof)
+      P(5, 'pines', -5.15, 1.35, 1.95, { src: S(3, 'trees'), crop: CUT.pinePair, mirror: true }),
+      P(5, 'parcels', -3.4, 2.4, 1.35, { src: S(4, 'gifts'), crop: CUT.parcels }),
+      P(5, 'holly', -1.05, 2.8, 0.85, { src: S(4, 'gifts'), crop: CUT.hollyR, mirror: true }),
+      P(5, 'snowman', 5.15, 2.35, 1.35, { src: S(3, 'snowman'), mirror: true, label: 'a snowman in the yard' }),
+      P(5, 'fir-r', 3.1, 2.65, 1.4, { src: S(3, 'trees'), crop: CUT.pineTall }),
     ],
     steps: [
       { lines: ['“Now, Dasher! now, Dancer! now, Prancer and Vixen!', 'On, Comet! on, Cupid! on, Donder and Blitzen!'],
         // the team's name tags go up, then each one is called out as its name is read
         actions: ['reindeer-tags', 'tag:0@Dasher!', 'tag:1@Dancer!', 'tag:2@Prancer', 'tag:3@Vixen!',
           'tag:4@Comet!', 'tag:5@Cupid!', 'tag:6@Donder', 'tag:7@Blitzen!'] },
-      { focus: 'house', actions: ['nudge:reindeer', 'leaves@leaves'],
+      { focus: 'house', actions: ['nudge:reindeer', 'leaves@leaves', 'jiggle:pines@hurricane', 'jiggle:fir-r@hurricane'],
         lines: [
           'To the top of the porch! to the top of the wall!',
           'Now dash away! dash away! dash away all!”',
@@ -374,6 +400,12 @@ export const story: Spread[] = [
       P(8, 'cottage', -2.35, 1.0, 1.45, { src: S(3, 'house'), label: 'the house where it all began' }),
       P(8, 'tree', 3.4, 0.9, 1.6, { idle: 'sway' }),
       P(8, 'border-bottom', -3.1, 2.6, 0.62),
+      // the front of the snow: a little fir and a pile of parcels by the cottage, a tall fir at the right-hand
+      // corner and parcels by the gutter (kept clear of the closing words printed on the right page)
+      P(8, 'fir-small', -0.9, 1.85, 2.4, { src: S(3, 'trees'), crop: CUT.pineSmall }),
+      P(8, 'parcels', -4.3, 1.9, 0.9, { src: S(4, 'gifts'), crop: CUT.giftPair }),
+      P(8, 'fir-r', 5.3, 2.25, 1.35, { src: S(4, 'tree-right') }),
+      P(8, 'presents', 1.2, 2.4, 1.3, { src: S(4, 'gifts'), crop: CUT.parcels, mirror: true }),
     ],
     steps: [
       { focus: 'sleigh', actions: ['sleigh-lift@flew'], lines: ['He sprang to his sleigh, to his team gave a whistle,', 'And away they all flew like the down of a thistle.'] },
@@ -398,5 +430,7 @@ export const LABELS: Record<string, string> = {
   village: 'the sleeping village', sleigh: 'a miniature sleigh', reindeer: 'eight tiny reindeer',
   'village-l': 'the sleeping village', 'village-r': 'the sleeping village', 'town-l': 'the sleeping village',
   'town-r': 'the sleeping village', 'pines-l': 'snowy pines', 'pines-r': 'snowy pines', fir: 'a fir tree',
-  gifts: 'a pile of presents', toys: 'a bundle of toys', santa: 'St. Nicholas', mantel: 'the stockings', father: 'Father, at the sash',
+  gifts: 'a pile of presents', toys: 'a bundle of toys', firs: 'snowy pines', pines: 'snowy pines',
+  'fir-small': 'a little fir', 'fir-r': 'a fir tree', 'holly-l': 'a sprig of holly', 'holly-r': 'a sprig of holly',
+  holly: 'a sprig of holly', parcels: 'presents in the snow', presents: 'presents in the snow', santa: 'St. Nicholas', mantel: 'the stockings', father: 'Father, at the sash',
 };

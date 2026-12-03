@@ -228,6 +228,7 @@ export function pointOn(p: Piece, fx: number, fy: number, z = 0.03) {
   const [px, py] = p.pad;
   const lift = p.pop.on ? 0 : p.pop.y ?? 0;
   const dx = p.pop.on ? 0 : p.pop.x - (p.parts[0]?.x0 ?? p.pop.x);
+  if (p.pop.mirror) fx = 1 - fx;
   return new THREE.Vector3(
     dx - p.w / 2 + p.w * (px + fx * (1 - 2 * px)),
     lift + p.h * (1 - py - (fy / p.keep) * (1 - 2 * py)),
@@ -271,7 +272,8 @@ export class SceneSet {
         lastGeo = g;
         g.translate(0, h / 2, 0);
         const uv = g.attributes.uv as THREE.BufferAttribute;
-        for (let i = 0; i < uv.count; i++) uv.setX(i, u0 + (u1 - u0) * uv.getX(i));
+        // (a mirrored card reads its picture right to left: the silhouette for picking follows the same uv)
+        for (let i = 0; i < uv.count; i++) { const u = u0 + (u1 - u0) * uv.getX(i); uv.setX(i, pop.mirror ? 1 - u : u); }
         const front = new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, side: THREE.FrontSide, transparent: false });
         const back = printedBack(new THREE.MeshLambertMaterial({ color: '#e7dabd', alphaMap: alpha, alphaTest: 0.5, side: THREE.BackSide }), map);
         const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5 });
@@ -303,7 +305,8 @@ export class SceneSet {
         const sm = new THREE.MeshLambertMaterial({ color: '#c9a571' });
         piece.mats.push(sm);
         const s = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, top + below, 6), sm);
-        s.position.set(cardCx - w / 2 + (best.col / (sil.width - 1)) * w, (top - below) / 2, -0.03);
+        const fx = best.col / (sil.width - 1);
+        s.position.set(cardCx - w / 2 + (pop.mirror ? 1 - fx : fx) * w, (top - below) / 2, -0.03);
         s.castShadow = true;
         return s;
       };

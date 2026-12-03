@@ -930,6 +930,7 @@ async function boot() {
     document.fonts.load('700 24px "Cormorant Garamond"'),
     document.fonts.load('500 24px "Cormorant Garamond"'),
   ]).catch(() => undefined);
+  world.preload(0);
   strip.style.transform = 'scaleX(.25)';
   await fonts;
   slipEm = null; // measured again with the book's own faces

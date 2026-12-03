@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three';
 import { type Shape, cutCard } from './diecut';
-import type { CutDone, CutJob } from './diecut.worker';
+import type { CutDone, CutJob, Pixels } from './diecut.worker';
 import CutWorker from './diecut.worker?worker&inline';
 import { paintBackCover, paintFrontCover, paintFrontCoverArt, paintSpread } from './pages';
 import { Pop, REINDEER, Spread, story } from './story';
@@ -46,17 +46,9 @@ const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u 
 
 // ---------------------------------------------------------------- textures
 
-const imgCache = new Map<string, Promise<HTMLImageElement>>();
-/** load a picture, trying again a few times (a busy host can drop a request); a failure isn't cached */
-function loadImage(src: string) {
-  if (!imgCache.has(src)) {
-    const once = (url: string) => new Promise<HTMLImageElement>((res, rej) => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.onload = () => (img.decode ? img.decode().catch(() => undefined) : Promise.resolve()).then(() => res(img));
-      img.onerror = () => rej(new Error(`could not load ${url}`));
-      img.src = url;
-    });
+/** load something once, trying again a few times (a busy host can drop a request); a failure isn't cached */
+function cached<T>(cache: Map<string, Promise<T>>, src: string, once: (url: string) => Promise<T>) {
+  if (!cache.has(src)) {
     const p = (async () => {
       let last: unknown;
       for (let k = 0; k < 4; k++) {
@@ -65,11 +57,40 @@ function loadImage(src: string) {
       }
       throw last;
     })();
-    imgCache.set(src, p);
-    p.catch(() => imgCache.delete(src));
+    cache.set(src, p);
+    p.catch(() => cache.delete(src));
   }
-  return imgCache.get(src)!;
+  return cache.get(src)!;
 }
+
+const imgCache = new Map<string, Promise<HTMLImageElement>>();
+function loadImage(src: string) {
+  return cached(imgCache, src, (url) => new Promise<HTMLImageElement>((res, rej) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => (img.decode ? img.decode().catch(() => undefined) : Promise.resolve()).then(() => res(img));
+    img.onerror = () => rej(new Error(`could not load ${url}`));
+    img.src = url;
+  }));
+}
+
+const blobCache = new Map<string, Promise<Blob>>();
+function loadBlob(src: string) {
+  return cached(blobCache, src, async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`could not load ${url}`);
+    return res.blob();
+  });
+}
+
+/**
+ * A card's picture, ready to be cut. For the worker it is kept as the compressed file: a bitmap made
+ * from a file is decoded off the page's own thread, where one made from an <img> is decoded on it and
+ * stalls the animation for tens of milliseconds a card. Without a worker (or if the file can't be
+ * fetched) it is an <img>.
+ */
+const loadPicture = (src: string): Promise<Blob | HTMLImageElement> =>
+  (worker() ? loadBlob(src).catch(() => loadImage(src)) : loadImage(src));
 
 /** a cutout with a cream die-cut margin, plus a white silhouette for the paper back (on this thread) */
 function dieCut(src: HTMLImageElement, shape: Shape) {
@@ -84,10 +105,9 @@ function dieCut(src: HTMLImageElement, shape: Shape) {
 
 // ---------------- the same die-cut, in a worker
 
-/** raw pixels as a texture (top row first, as a canvas would be, so it is flipped on upload like one) */
-function pixelTex(d: ImageData, srgb: boolean) {
-  const t = new THREE.DataTexture(new Uint8Array(d.data.buffer), d.width, d.height, THREE.RGBAFormat);
-  t.flipY = true;
+/** a worker's pixels as a texture (its rows already run bottom first, as the graphics card takes them) */
+function pixelTex(d: Pixels, format: THREE.PixelFormat, srgb: boolean) {
+  const t = new THREE.DataTexture(new Uint8Array(d.data.buffer), d.width, d.height, format);
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
@@ -111,10 +131,10 @@ function worker(): Worker | null {
   return cutter;
 }
 /** die-cut a card in the worker when there is one, else on this thread */
-async function dieCutAsync(src: HTMLImageElement, shape: Shape) {
+async function dieCutAsync(src: string, shape: Shape) {
   const w = worker();
-  if (w) {
-    const bmp = await createImageBitmap(src);
+  const bmp = w && await loadPicture(src).then((pic) => createImageBitmap(pic)).catch(() => null);
+  if (w && bmp) {
     const id = ++jobs;
     const done = await new Promise<CutDone>((res) => {
       pending.set(id, res);
@@ -125,10 +145,10 @@ async function dieCutAsync(src: HTMLImageElement, shape: Shape) {
       const sil = document.createElement('canvas');
       sil.width = done.pick.width; sil.height = done.pick.height;
       sil.getContext('2d', { willReadFrequently: true })!.putImageData(done.pick, 0, 0);
-      return { map: pixelTex(done.front, true), alpha: pixelTex(done.back, false), aspect: done.aspect!, padY: done.padY!, sil, keep: done.keep! };
+      return { map: pixelTex(done.front, THREE.RGBAFormat, true), alpha: pixelTex(done.back, THREE.RGFormat, false), aspect: done.aspect!, padY: done.padY!, sil, keep: done.keep! };
     }
   }
-  return dieCut(src, shape);
+  return dieCut(await loadImage(src), shape);
 }
 
 /**
@@ -251,14 +271,13 @@ export class SceneSet {
   async build() {
     let layer = 0;
     // fetch the spread's pictures together (each retried), then build in story order
-    const imgs = await Promise.all(this.spread.pops.map((p) => loadImage(p.src).catch((e) => { console.warn(e); return null; })));
+    const have = await Promise.all(this.spread.pops.map((p) => loadPicture(p.src).then(() => true, (e) => { console.warn(e); return false; })));
     for (const [pi, pop] of this.spread.pops.entries()) {
-      const img = imgs[pi];
-      if (!img) continue; // still missing after the retries: leave this one card out, keep the spread
+      if (!have[pi]) continue; // still missing after the retries: leave this one card out, keep the spread
       // one card at a time, letting a frame through between them, so building a spread never stalls the page
       if (pi > 0) await breathe();
       const standing = !pop.stick && !pop.on && !pop.y && !pop.disc;
-      const { map, alpha, aspect, padY, sil, keep } = await dieCutAsync(img, { crop: pop.crop, disc: pop.disc, hole: pop.hole, flue: pop.flue, clean: pop.despeck, trim: standing });
+      const { map, alpha, aspect, padY, sil, keep } = await dieCutAsync(pop.src, { crop: pop.crop, disc: pop.disc, hole: pop.hole, flue: pop.flue, clean: pop.despeck, trim: standing });
       const h = pop.h * keep * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
@@ -888,6 +907,12 @@ export class World {
     c.drawImage(base, 0, 0);
     tex.needsUpdate = true;
     this.dirty = true;
+  }
+
+  /** ask for the cover art and a spread's pictures ahead of building them (while the fonts load) */
+  preload(i: number) {
+    loadImage('covers/front.webp').catch(() => {});
+    for (const p of story[i].pops) loadPicture(p.src).catch(() => {});
   }
 
   /** build a spread's pop-ups (loads its images); cached until it is released */

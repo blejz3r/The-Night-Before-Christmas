@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import type { Sound } from './audio';
 import { pointOn, type Piece, type SceneSet, type World } from './world';
 
+/** a clipping plane's normal while it is switched off (pushed far away, it cuts nothing) */
+const OFF = new THREE.Vector3(0, -1, 0);
+
 /**
  * What happens on a spread once its pages have landed: special entrances, the named actions
  * from story.ts, idle life (sway / bob / breathe) and effects (snow, soot, sparkle trails, fire glow).
@@ -99,6 +102,8 @@ export class SpreadLife {
   private particles: Particle[] = [];
   private particleStop?: () => void;
   private group = new THREE.Group();
+  /** the top of the chimney Santa rises up (santa-rise); set far away while he isn't being cut off */
+  private chimney = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e4);
 
   /** the steps whose moments were put in place when the page was set up (before it turned in) */
   private preset = 0;
@@ -121,6 +126,18 @@ export class SpreadLife {
       for (const ch of [...n.children]) if (ch.userData.fx) { gsap.killTweensOf(ch.scale); gsap.killTweensOf(ch.position); n.remove(ch); }
     }
     for (const t of set.tags) { gsap.killTweensOf(t.scale); t.scale.setScalar(0.001); }
+    // Santa going up the chimney is cut off at its top by a clipping plane. It is put on his materials now,
+    // switched off, so the shaders that clip are ready before the moment (no stall when he rises)
+    const riser = set.spread.steps.some((st) => st.actions?.some((a) => a.startsWith('santa-rise'))) ? set.pieces.get('santa') : undefined;
+    if (riser) {
+      this.chimney.set(OFF, 1e4);
+      riser.idles[0].traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        (m.material as THREE.Material).clippingPlanes = [this.chimney];
+        if (m.customDepthMaterial) m.customDepthMaterial.clippingPlanes = [this.chimney];
+      });
+    }
     world.clearPage(set.index);
     // pop-ups that 'appear:' or 'drop:' later in the verse wait off the page until their word
     for (const st of set.spread.steps) for (const name of st.actions ?? []) {
@@ -296,23 +313,47 @@ export class SpreadLife {
 
   /** a puff of grey paper-scrap soot from a pop-up's foot */
   soot(p: Piece) {
+    const at = new THREE.Vector3();
+    (p.parts[0]?.hinge ?? p.acts[0]).getWorldPosition(at);
+    at.z += 0.35;
+    this.puff(at, 34, 1);
+  }
+
+  /** grey paper-scrap soot thrown out from a point; up > 1 sends it higher and narrower (out of a chimney) */
+  private puff(at: THREE.Vector3, n: number, up: number) {
     if (this.reduced()) return;
     this.ensureParticles();
-    const at = new THREE.Vector3();
-    p.parts[0].hinge.getWorldPosition(at);
-    at.z += 0.35;
     const greys = ['#3e3c40', '#58565a', '#78767a', '#2e2c30', '#969498'];
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < n; i++) {
       const m = new THREE.Mesh(
         new THREE.PlaneGeometry(0.06 + Math.random() * 0.09, 0.04 + Math.random() * 0.06),
         new THREE.MeshBasicMaterial({ color: greys[i % greys.length], transparent: true, side: THREE.DoubleSide }),
       );
-      m.position.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.15 + Math.random() * 0.3, (Math.random() - 0.5) * 0.3));
+      m.position.copy(at).add(new THREE.Vector3(((Math.random() - 0.5) * 0.6) / up, 0.15 + Math.random() * 0.3, (Math.random() - 0.5) * 0.3));
       const a = Math.random() * Math.PI * 2;
-      const v = new THREE.Vector3(Math.cos(a) * (0.6 + Math.random() * 1.4), 1.2 + Math.random() * 1.6, Math.sin(a) * 0.8 + 0.6);
+      const v = new THREE.Vector3((Math.cos(a) * (0.6 + Math.random() * 1.4)) / up, (1.2 + Math.random() * 1.6) * up, Math.sin(a) * 0.8 + 0.6);
       this.group.add(m);
       this.particles.push({ s: m, v, life: 0, max: 1.4 + Math.random() * 1.2, spin: -6 + Math.random() * 12 });
     }
+  }
+
+  /**
+   * Where Santa goes up the chimney on spread 8, worked out from the fireplace picture: the middle of its
+   * flue and the chimney's top, in the space Santa rides in (the fireplace card's), and the scale at which
+   * he fits inside the flue with his hat just under the top.
+   */
+  private flue(santa: Piece) {
+    const fp = this.p('fireplace');
+    const f = fp.pop.flue ?? [0.35, 0, 0.63, 0.3];
+    const mid = pointOn(fp, (f[0] + f[2]) / 2, 0, 0);
+    const top = pointOn(fp, 0.5, f[1], 0).y;
+    const node = santa.acts[0].parent!;
+    const lift = santa.pop.y ?? 0;
+    const s = Math.max(0.55, Math.min(1, (top - 0.03 - lift) / (santa.h * (1 - santa.pad[1]))));
+    const m = fp.idles[0].matrixWorld;
+    const at = new THREE.Vector3(mid.x, top, 0.05).applyMatrix4(m);
+    const normal = new THREE.Vector3(0, -1, 0).transformDirection(m);
+    return { dx: mid.x - node.position.x, s, rise: santa.h * s + 0.12, at, normal };
   }
 
   /** sleigh-bell sparkles behind a moving pop-up */
@@ -942,16 +983,43 @@ export class SpreadLife {
         break;
       }
       case 'santa-rise': {
-        // up the chimney he rose
+        // "giving a nod, up the chimney he rose": a crouch and a little hop, he steps back into the flue
+        // (smaller, in its middle, his hat just under the top), then shoots up it and is cut off at the
+        // chimney's top by a clipping plane, with a puff of soot thrown out after him
         const p = this.p('santa');
+        for (const a of p.acts) { gsap.killTweensOf(a.position); gsap.killTweensOf(a.scale); }
+        gsap.killTweensOf(this.chimney);
         if (undo) {
-          for (const a of p.acts) gsap.to(a.position, { y: 0, duration: 0.45, ease: 'power2.out' });
+          this.chimney.set(OFF, 1e4);
+          for (const a of p.acts) {
+            gsap.to(a.position, { x: 0, y: 0, duration: 0.45, ease: 'power2.out' });
+            gsap.to(a.scale, { x: 1, y: 1, z: 1, duration: 0.45, ease: 'power2.out' });
+          }
           this.fade(p, 1, 0.3);
           break;
         }
-        for (const a of p.acts) done(gsap.to(a.position, { y: 2.4, duration: 0.9, ease: 'power2.in' }));
-        if (instant) this.fade(p, 0);
-        else this.fade(p, 0, 0.35, 0.55);
+        const f = this.flue(p);
+        const cut = () => this.chimney.setFromNormalAndCoplanarPoint(f.normal, f.at);
+        if (instant || this.reduced()) {
+          for (const a of p.acts) { a.position.set(f.dx, f.rise, 0); a.scale.setScalar(f.s); }
+          cut();
+          this.fade(p, 0);
+          break;
+        }
+        this.chimney.set(OFF, 1e4);
+        const tl = gsap.timeline();
+        for (const a of p.acts) {
+          tl.to(a.scale, { x: 1.06, y: 0.9, duration: 0.14, ease: 'power2.out' }, 0)
+            .to(a.position, { y: 0.24, duration: 0.2, ease: 'power2.out' }, 0.14)
+            .to(a.scale, { x: 0.96, y: 1.05, duration: 0.2, ease: 'power2.out' }, 0.14)
+            .to(a.position, { x: f.dx, y: 0, duration: 0.36, ease: 'power2.inOut' }, 0.34)
+            .to(a.scale, { x: f.s, y: f.s, z: f.s, duration: 0.36, ease: 'power2.inOut' }, 0.34)
+            .to(a.position, { y: f.rise, duration: 0.55, ease: 'power2.in' }, 0.78);
+        }
+        tl.add(cut, 0.72);
+        tl.add(() => { this.puff(f.at, 26, 1.6); this.sound.fwip(); }, 1.12);
+        tl.add(() => this.fade(p, 0), 1.36);
+        this.sound.fwip();
         break;
       }
       case 'sleigh-fly-away': {

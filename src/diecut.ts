@@ -10,6 +10,15 @@ type Source = HTMLImageElement | ImageBitmap | Canvas;
 export type MakeCanvas = (w: number, h: number) => Canvas;
 export type Clean = boolean | 'top' | 'main';
 export interface Cut { front: Canvas; sil: Canvas; aspect: number; padY: number; keep: number }
+/** how to cut a card from its picture (all fractions of the source picture; see Pop in story.ts) */
+export interface Shape {
+  crop?: [number, number];
+  disc?: [number, number, number];
+  hole?: [number, number, number];
+  flue?: [number, number, number, number];
+  clean?: Clean;
+  trim?: boolean;
+}
 
 /**
  * Clear loose islands of paint from a cut-out, exactly (pixel by pixel, not by box).
@@ -69,9 +78,89 @@ function despeckle(mk: MakeCanvas, src: Source, keep = 0.01, top = false) {
   return full;
 }
 
-export function cutCard(mk: MakeCanvas, src: Source, crop?: [number, number], disc?: [number, number, number], clean: Clean = false, trim = false): Cut {
+/** a copy of the picture on a canvas of its own, to draw on */
+function own(mk: MakeCanvas, src: Source) {
+  const c = mk(src.width, src.height);
+  (c.getContext('2d') as Ctx).drawImage(src, 0, 0);
+  return c;
+}
+
+/**
+ * The inside of a chimney, painted into the flat black opening of a fireplace picture: courses of brick
+ * going up into the dark, blackened with soot toward the top and in the corners, a faint warm glow from
+ * the fire low down. Only the opening's own dark pixels are painted over (blended by how dark they are),
+ * so the bricks framing it keep their edges.
+ */
+function paintFlue(mk: MakeCanvas, src: Source, rect: [number, number, number, number]) {
+  const c = own(mk, src);
+  const g = c.getContext('2d', { willReadFrequently: true }) as Ctx;
+  const X = Math.round(rect[0] * c.width), Y = Math.round(rect[1] * c.height);
+  const w = Math.round((rect[2] - rect[0]) * c.width), h = Math.round((rect[3] - rect[1]) * c.height);
+  if (w < 4 || h < 4) return c;
+  const t = mk(w, h);
+  const f = t.getContext('2d', { willReadFrequently: true }) as Ctx;
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  f.fillStyle = '#0b0807'; // the mortar, and the dark between the bricks
+  f.fillRect(0, 0, w, h);
+  const rows = 9, bh = h / rows, bw = bh * 2.5, mortar = Math.max(2, bh * 0.07);
+  for (let r = 0; r < rows + 1; r++) {
+    const y = h - (r + 1) * bh; // laid from the bottom up
+    const depth = 1 - Math.max(0, y + bh / 2) / h; // 0 at the bottom, 1 at the top
+    for (let x = r % 2 ? -bw / 2 : 0; x < w; x += bw) {
+      const mid = (x + bw / 2) / w;
+      const side = 1 - 0.55 * Math.pow(Math.abs(mid - 0.5) * 2, 2); // the side walls fall into shadow
+      const k = (0.72 - 0.4 * depth) * side * (0.82 + rnd() * 0.32);
+      f.fillStyle = `rgb(${Math.round(155 * k)},${Math.round(92 * k)},${Math.round(72 * k)})`;
+      f.fillRect(x + mortar / 2, y + mortar / 2, bw - mortar, bh - mortar);
+      // a lit lower edge on each brick, as if the glow came from below
+      f.fillStyle = `rgba(255,170,110,${(0.16 * (1 - depth) * side).toFixed(3)})`;
+      f.fillRect(x + mortar / 2, y + bh - mortar / 2 - Math.max(1, bh * 0.06), bw - mortar, Math.max(1, bh * 0.06));
+    }
+  }
+  // soot: heavier going up, smudged in streaks where the smoke runs
+  const up = f.createLinearGradient(0, 0, 0, h);
+  up.addColorStop(0, 'rgba(6,4,4,.78)'); up.addColorStop(0.4, 'rgba(8,6,5,.32)'); up.addColorStop(1, 'rgba(10,7,6,0)');
+  f.fillStyle = up; f.fillRect(0, 0, w, h);
+  for (let i = 0; i < 14; i++) {
+    const sx = rnd() * w, sw = w * (0.04 + rnd() * 0.08), top = rnd() * h * 0.4;
+    const st = f.createLinearGradient(0, top, 0, h);
+    st.addColorStop(0, 'rgba(0,0,0,.35)'); st.addColorStop(1, 'rgba(0,0,0,0)');
+    f.fillStyle = st; f.fillRect(sx - sw / 2, top, sw, h - top);
+  }
+  const sides = f.createLinearGradient(0, 0, w, 0);
+  sides.addColorStop(0, 'rgba(0,0,0,.6)'); sides.addColorStop(0.16, 'rgba(0,0,0,0)');
+  sides.addColorStop(0.84, 'rgba(0,0,0,0)'); sides.addColorStop(1, 'rgba(0,0,0,.6)');
+  f.fillStyle = sides; f.fillRect(0, 0, w, h);
+  const glow = f.createRadialGradient(w / 2, h * 1.05, 0, w / 2, h * 1.05, h * 0.7);
+  glow.addColorStop(0, 'rgba(255,140,60,.3)'); glow.addColorStop(1, 'rgba(255,140,60,0)');
+  f.fillStyle = glow; f.fillRect(0, 0, w, h);
+
+  const dst = g.getImageData(X, Y, w, h), pat = f.getImageData(0, 0, w, h).data, d = dst.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 128) continue;
+    const lum = (d[i] + d[i + 1] + d[i + 2]) / 3;
+    const k = Math.max(0, Math.min(1, (62 - lum) / 34)); // only the opening's black, not the brick frame
+    if (!k) continue;
+    for (let j = 0; j < 3; j++) d[i + j] = Math.round(d[i + j] + (pat[i + j] - d[i + j]) * k);
+  }
+  g.putImageData(dst, X, Y);
+  return c;
+}
+
+export function cutCard(mk: MakeCanvas, src: Source, shape: Shape = {}): Cut {
+  const { crop, disc, hole, flue, clean = false, trim = false } = shape;
   let img: Source =
     clean === 'main' ? despeckle(mk, src, 0.25) : clean === 'top' ? despeckle(mk, src, 0.01, true) : clean ? despeckle(mk, src) : src;
+  if (flue) img = paintFlue(mk, img, flue);
+  if (hole) {
+    // a round piece taken out of the picture (its moon, which stands as a card of its own)
+    const c = own(mk, img);
+    const g = c.getContext('2d') as Ctx;
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath(); g.arc(hole[0] * c.width, hole[1] * c.height, hole[2] * c.width, 0, Math.PI * 2); g.fill();
+    img = c;
+  }
   if (disc) {
     // a round paper disc cut from the picture (a full moon)
     const r = disc[2] * src.width, d = Math.round(r * 2);

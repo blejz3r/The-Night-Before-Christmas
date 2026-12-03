@@ -37,6 +37,13 @@ export interface Pop {
   despeck?: boolean | 'top' | 'main';
   /** cut a round disc out of the picture: centre x (of width), centre y (of height), radius (of width) */
   disc?: [number, number, number];
+  /** take a round piece out of the picture (same units as disc): a village whose moon stands on its own */
+  hole?: [number, number, number];
+  /**
+   * paint the inside of a chimney into the flat black opening of a fireplace picture: the opening's box
+   * as x0, y0, x1, y1 (fractions of the picture)
+   */
+  flue?: [number, number, number, number];
   enter?: Enter;
   idle?: Idle;
   /**
@@ -74,6 +81,10 @@ export interface Spread {
 }
 
 const S = (n: number, id: string) => `scenes/s${n}/s${n}-${id}.webp`;
+/** the full moon in spread 4's village picture: centre x, centre y, radius (see Pop.disc) */
+const MOON: [number, number, number] = [0.4995, 0.2735, 0.1425];
+/** a little wider, for taking it out of the village (its soft edge goes too; the hills are well clear) */
+const MOON_HOLE: [number, number, number] = [0.4995, 0.2735, 0.1425 * 1.04];
 const P = (n: number, id: string, x: number, z: number, h: number, extra: Partial<Pop> = {}): Pop =>
   ({ id, src: S(n, id), x, z, h, ...extra });
 
@@ -144,10 +155,13 @@ export const story: Spread[] = [
     ground: 'snowNight',
     fx: ['sparkleTrail'],
     pops: [
-      // the village and its big moon across both pages, as one picture: cut down the middle at the gutter
-      // so each half folds with its own page (like the pine rows on spread 3)
-      P(4, 'village-l', -1.6, -2.2, 3.25, { src: S(4, 'village'), crop: [0, 0.5] }),
-      P(4, 'village-r', 1.6, -2.2, 3.25, { src: S(4, 'village'), crop: [0.5, 1] }),
+      // the big moon as one paper disc on a dowel on the right page, behind the village (it used to be part
+      // of the village picture and was cut in two at the gutter)
+      P(4, 'moon', 1.75, -2.85, 1.75, { y: 1.75, stick: true, src: S(4, 'village'), disc: MOON }),
+      // the village across both pages, its moon taken out: cut down the middle at the gutter so each half
+      // folds with its own page (like the pine rows on spread 3)
+      P(4, 'village-l', -1.6, -2.2, 3.25, { src: S(4, 'village'), crop: [0, 0.5], hole: MOON_HOLE }),
+      P(4, 'village-r', 1.6, -2.2, 3.25, { src: S(4, 'village'), crop: [0.5, 1], hole: MOON_HOLE }),
       P(4, 'sleigh', 3.0, -0.6, 1.25, { y: 2.1, stick: true, enter: 'flyInRight', idle: 'bob' }),
       P(4, 'tree-left', -5.05, 1.2, 2.3, { idle: 'sway' }),
       P(4, 'tree-right', 5.05, 1.2, 2.2, { idle: 'sway' }),
@@ -292,7 +306,8 @@ export const story: Spread[] = [
     textPosition: 'bottom-left',
     ground: 'hearth',
     pops: [
-      P(8, 'fireplace', 2.9, -1.1, 3.6, { src: S(7, 'fireplace'), despeck: 'top' }),
+      // the chimney above the mantel is painted open: its inside is drawn as sooty brick (flue), not left black
+      P(8, 'fireplace', 2.9, -1.1, 3.6, { src: S(7, 'fireplace'), despeck: 'top', flue: [0.345, 0, 0.632, 0.308] }),
       P(8, 'santa', 3.45, -1.1, 1.5, { src: S(7, 'santa'), on: 'fireplace', y: 2.5, idle: 'breathe' }),
       P(8, 'mantel', 2.9, -1.1, 1.5, { src: S(7, 'mantel'), on: 'fireplace', y: 1.3 }),
       P(8, 'tree-left', -4.7, -0.9, 3.0, { src: S(7, 'tree-left'), idle: 'sway' }),
@@ -324,7 +339,7 @@ export const story: Spread[] = [
     fx: ['sparkleTrail'],
     pops: [
       // the full moon, cut as a paper disc from the village picture (the old crop lost its top edge)
-      P(8, 'moon', 2.3, -2.7, 1.6, { y: 2.0, stick: true, src: S(4, 'village'), disc: [0.4995, 0.2735, 0.1425] }),
+      P(8, 'moon', 2.3, -2.7, 1.6, { y: 2.0, stick: true, src: S(4, 'village'), disc: MOON }),
       // a ridge of snowy pines and the sleeping village behind, across both pages (each cut at the gutter)
       P(8, 'pines-l', -3.15, -2.9, 2.1, { src: S(3, 'trees'), crop: [0, 0.5] }),
       P(8, 'pines-r', 3.15, -2.9, 2.1, { src: S(3, 'trees'), crop: [0.5, 1] }),

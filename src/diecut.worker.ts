@@ -4,15 +4,12 @@
  * small silhouette (for pointing at the card and placing its dowel), all as raw RGBA handed over
  * without copying.
  */
-import { type Clean, cutCard } from './diecut';
+import { type Shape, cutCard } from './diecut';
 
 export interface CutJob {
   id: number;
   bmp: ImageBitmap;
-  crop?: [number, number];
-  disc?: [number, number, number];
-  clean: Clean;
-  trim: boolean;
+  shape: Shape;
 }
 export interface CutDone {
   id: number;
@@ -37,9 +34,9 @@ const pixels = (c: OffscreenCanvas, w = c.width, h = c.height) => {
 };
 
 (self as unknown as { onmessage: (e: MessageEvent<CutJob>) => void }).onmessage = (e) => {
-  const { id, bmp, crop, disc, clean, trim } = e.data;
+  const { id, bmp, shape } = e.data;
   try {
-    const cut = cutCard(mk, bmp, crop, disc, clean, trim);
+    const cut = cutCard(mk, bmp, shape);
     bmp.close();
     const front = cut.front as OffscreenCanvas, sil = cut.sil as OffscreenCanvas;
     const f = pixels(front);

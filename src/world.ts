@@ -12,7 +12,7 @@
  *   closed  0 open .. 1 shut, with `edge` saying whether the front or back cover is moving
  */
 import * as THREE from 'three';
-import { type Clean, cutCard } from './diecut';
+import { type Shape, cutCard } from './diecut';
 import type { CutDone, CutJob } from './diecut.worker';
 import CutWorker from './diecut.worker?worker&inline';
 import { paintBackCover, paintFrontCover, paintFrontCoverArt, paintSpread } from './pages';
@@ -72,9 +72,9 @@ function loadImage(src: string) {
 }
 
 /** a cutout with a cream die-cut margin, plus a white silhouette for the paper back (on this thread) */
-function dieCut(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean: Clean = false, trim = false) {
+function dieCut(src: HTMLImageElement, shape: Shape) {
   const mk = (w: number, h: number) => Object.assign(document.createElement('canvas'), { width: w, height: h });
-  const { front, sil, aspect, padY, keep } = cutCard(mk, src, crop, disc, clean, trim);
+  const { front, sil, aspect, padY, keep } = cutCard(mk, src, shape);
   const map = new THREE.CanvasTexture(front as HTMLCanvasElement);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
@@ -111,14 +111,14 @@ function worker(): Worker | null {
   return cutter;
 }
 /** die-cut a card in the worker when there is one, else on this thread */
-async function dieCutAsync(src: HTMLImageElement, crop?: [number, number], disc?: [number, number, number], clean: Clean = false, trim = false) {
+async function dieCutAsync(src: HTMLImageElement, shape: Shape) {
   const w = worker();
   if (w) {
     const bmp = await createImageBitmap(src);
     const id = ++jobs;
     const done = await new Promise<CutDone>((res) => {
       pending.set(id, res);
-      const job: CutJob = { id, bmp, crop, disc, clean, trim };
+      const job: CutJob = { id, bmp, shape };
       w.postMessage(job, [bmp]);
     });
     if (!done.error && done.front && done.back && done.pick) {
@@ -128,7 +128,7 @@ async function dieCutAsync(src: HTMLImageElement, crop?: [number, number], disc?
       return { map: pixelTex(done.front, true), alpha: pixelTex(done.back, false), aspect: done.aspect!, padY: done.padY!, sil, keep: done.keep! };
     }
   }
-  return dieCut(src, crop, disc, clean, trim);
+  return dieCut(src, shape);
 }
 
 function canvasTex(c: HTMLCanvasElement) {
@@ -214,7 +214,7 @@ export class SceneSet {
       // one card at a time, letting a frame through between them, so building a spread never stalls the page
       if (pi > 0) await breathe();
       const standing = !pop.stick && !pop.on && !pop.y && !pop.disc;
-      const { map, alpha, aspect, padY, sil, keep } = await dieCutAsync(img, pop.crop, pop.disc, pop.despeck, standing);
+      const { map, alpha, aspect, padY, sil, keep } = await dieCutAsync(img, { crop: pop.crop, disc: pop.disc, hole: pop.hole, flue: pop.flue, clean: pop.despeck, trim: standing });
       const h = pop.h * keep * (1 + 2 * padY);
       const w = h * aspect;
       const lift = pop.y ?? 0;
@@ -421,7 +421,14 @@ export class SceneSet {
   settling = false;
   private lastClosureAt = 0;
 
-  setClosure(c: number) {
+  /**
+   * c: how far the spread is closed. still: during a turn, the page that isn't moving (its side, the angle
+   * between it and the turning leaf, and a floor for its closure). Its cards don't fold with the spread:
+   * they stand until the leaf is about two thirds of the way over, then lie down as it comes down onto
+   * them, back row first, each only as far as the leaf makes it (a real book's pop-ups on the still page
+   * stay up until the page is nearly on them). They get whatever angle the cards on the leaf leave free.
+   */
+  setClosure(c: number, still?: { side: 1 | -1; gap: number; floor: number }) {
     this.closure = c;
     const now = performance.now();
     const dt = Math.min(0.1, Math.max(0, (now - this.lastClosureAt) / 1000));
@@ -430,12 +437,38 @@ export class SceneSet {
     // the gap between this page and the leaf closing over it; each side keeps to its half of it
     const half = (Math.PI * (1 - c)) / 2;
     const tanHalf = half < Math.PI / 2 - 1e-3 ? Math.tan(half) : Infinity;
+    // the steepest angle (seen from the gutter) the cards on the moving leaf take up
+    let taken = 0;
     for (const p of this.parts) {
+      if (still && p.side === still.side) continue;
       let a = (smooth((c - p.foldStart) / (p.foldEnd - p.foldStart)) * Math.PI) / 2;
       if (tanHalf !== Infinity) {
         const room = p.rMin * tanHalf * 0.9;
         if (room < p.height) a = Math.max(a, Math.acos(Math.max(0, room / p.height)));
       }
+      a = this.lay(p, a, dt);
+      const up = p.height * Math.cos(a) * (1 + (p.reach - 1) * Math.sin(a)) + p.stack + 0.03;
+      taken = Math.max(taken, Math.atan2(up, p.rMin));
+    }
+    if (!still) return;
+    const g = still.gap / Math.PI;
+    const cs = Math.max(still.floor, smooth((0.4 - g) / 0.32));
+    const free = still.gap - taken;
+    const tanFree = free <= 0 ? 0 : free < Math.PI / 2 - 1e-3 ? Math.tan(free) : Infinity;
+    for (const p of this.parts) {
+      if (p.side !== still.side) continue;
+      let a = (smooth((cs - p.foldStart) / (p.foldEnd - p.foldStart)) * Math.PI) / 2;
+      if (tanFree !== Infinity) {
+        const room = p.rMin * tanFree * 0.82;
+        if (room < p.height) a = Math.max(a, Math.acos(Math.max(0, room / p.height)));
+      }
+      this.lay(p, a, dt);
+    }
+  }
+
+  /** stand a card at angle a (0 up, pi/2 flat), easing it if it is rising; returns the angle it took */
+  private lay(p: Part, a: number, dt: number) {
+    {
       // lying down is immediate (a card must never meet the closing leaf), but standing up is eased:
       // cards right at the gutter can only rise once the leaf is fully down, and would otherwise snap up
       if (a < p.angle - 1e-4) {
@@ -477,6 +510,7 @@ export class SceneSet {
         }
       }
     }
+    return a;
   }
 
   /** place the parts on a (possibly bowed) leaf */
@@ -497,9 +531,9 @@ export class SceneSet {
     }
   }
 
-  setVisible(v: boolean) {
-    this.sides['-1'].visible = v;
-    this.sides['1'].visible = v;
+  setVisible(v: boolean, side?: 1 | -1) {
+    if (side !== -1) this.sides['1'].visible = v;
+    if (side !== 1) this.sides['-1'].visible = v;
   }
 
   /** every texture of this spread's cards (for uploading ahead of time, or freeing) */
@@ -587,6 +621,8 @@ export class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setClearColor(0, 0);
+    // per-material clipping planes (Santa going up the chimney is cut off at its top)
+    this.renderer.localClippingEnabled = true;
 
     this.scene.add(this.roller);
     this.roller.add(this.root);
@@ -883,23 +919,33 @@ export class World {
     for (const [i, set] of this.sets) {
       const show = i === lo || (moving && i === lo + 1);
       if (!show) { set.setVisible(false); continue; }
+      // the page of each spread that isn't moving, and the angle between it and the leaf: the leaf has
+      // turned pi*f away from the right page, so it is pi*(1-f) from the left one
+      const still = !moving ? undefined
+        : i === lo ? { side: -1 as const, gap: Math.PI * (1 - f), floor: closed }
+        : { side: 1 as const, gap: Math.PI * f, floor: 0 };
       if (i === lo) {
-        // the spread a leaf is leaving starts folding the instant the leaf lifts (front-loaded curve);
-        // the spread it lands on opens slowly and only finishes as the leaf settles
-        set.setClosure(Math.max(closed, moving ? 1 - Math.pow(1 - f, 1.7) : 0));
+        // the leaf's half of the spread it is leaving starts folding the instant the leaf lifts
+        // (front-loaded curve); the half it lands on opens slowly and only finishes as the leaf settles
+        set.setClosure(Math.max(closed, moving ? 1 - Math.pow(1 - f, 1.7) : 0), still);
         set.setPose(-1, pagePose(-1, false, 0), coverAngle(-1));
         if (moving) { const p = pagePose(1, true, f); set.setPose(1, p, p.angle); }
         else set.setPose(1, pagePose(1, false, 0), coverAngle(1));
       } else {
-        set.setClosure(1 - Math.pow(f, 1.7));
+        set.setClosure(1 - Math.pow(f, 1.7), still);
         const p = pagePose(-1, true, f);
         set.setPose(-1, p, p.angle);
         set.setPose(1, pagePose(1, false, 0), 0);
       }
       // a spread that is (all but) shut lies flat under a leaf that is itself almost flat: the folded
       // cards are thicker than the gap left for them and would show through the paper. Nothing of it can
-      // be seen at that point, so it simply isn't drawn until the leaf has lifted clear.
-      set.setVisible(set.closure < HIDE_SHUT);
+      // be seen at that point, so it simply isn't drawn until the leaf has lifted clear. Mid-turn each
+      // half goes by its own gap: the leaf's half by the spread's closure, the still page by the leaf's angle.
+      if (!still) set.setVisible(set.closure < HIDE_SHUT);
+      else {
+        set.setVisible(set.closure < HIDE_SHUT, (-still.side) as 1 | -1);
+        set.setVisible(still.gap / Math.PI > 1 - HIDE_SHUT, still.side);
+      }
     }
     this.ribbon.visible = closed < 0.98;
     this.dirty = true;

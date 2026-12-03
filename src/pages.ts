@@ -467,10 +467,14 @@ function ground(c: G, sp: Spread, r: () => number) {
     case 'snow':
       drifts(c, r, false, 8);
       if (sp.id === 3) {
-        // stepping stones from the door, out to the snowman
-        for (let i = 0; i < 9; i++) {
-          const x = 560 + i * 36 + Math.sin(i) * 10, y = 560 + i * 38;
-          cut(c, () => wobblyEllipse(c, x, y, 38, 19, seeded(i + 20)), i % 2 ? '#a3a9b3' : '#b6bbc4', INK.day, 0.6, 0.35);
+        // stepping stones from the foot of the porch steps (the steps sit right of the house card's middle,
+        // x = -2.0, at its base z = -0.55), curving out toward the reader and across the lawn to the snowman
+        const P0 = [640, 452], P1 = [672, 760], P2 = [1260, 640];
+        for (let i = 0; i < 13; i++) {
+          const t = i / 12, u = 1 - t;
+          const x = u * u * P0[0] + 2 * u * t * P1[0] + t * t * P2[0] + Math.sin(i * 2.3) * 6;
+          const y = u * u * P0[1] + 2 * u * t * P1[1] + t * t * P2[1] + Math.cos(i * 1.7) * 4;
+          cut(c, () => wobblyEllipse(c, x, y, 34, 17, seeded(i + 20)), i % 2 ? '#a3a9b3' : '#b6bbc4', INK.day, 0.6, 0.35);
         }
       }
       for (const [x, y, sz] of [[180, 760, 44], [1020, 760, 40], [1760, 520, 38]]) bush(c, r, x, y, sz, INK.day);

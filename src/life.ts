@@ -356,6 +356,57 @@ export class SpreadLife {
     return { dx: mid.x - node.position.x, s, rise: santa.h * s + 0.12, at, normal };
   }
 
+  /** a gust of cut-paper autumn leaves (spread 5) */
+  private leaves() {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, -0.1);
+    shape.quadraticCurveTo(0.075, -0.02, 0, 0.11);
+    shape.quadraticCurveTo(-0.075, -0.02, 0, -0.1);
+    const geo = new THREE.ShapeGeometry(shape, 6);
+    const colours = ['#d0662e', '#e8a23a', '#b8462a', '#e3c04a', '#c9562e', '#9a5a2a'];
+    const house = this.set.pieces.get('house');
+    const hx = house ? house.parts[0].x0 : -2;
+    const tl = gsap.timeline({ onComplete: () => { tl.kill(); } });
+    for (let i = 0; i < 40; i++) {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colours[i % colours.length], transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+      const sc = 1.7 + Math.random() * 1.1;
+      m.scale.setScalar(sc);
+      const x0 = hx - 4.5 + Math.random() * 5.5, z0 = -2.2 + Math.random() * 4.2, y0 = 2.6 + Math.random() * 1.8;
+      m.position.set(x0, y0, z0);
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0;
+      this.group.add(m);
+      const t0 = Math.random() * 1.6, dur = 3.2 + Math.random() * 1.6;
+      const x1 = x0 + 2.4 + Math.random() * 3.2;
+      // the leaves that blow into the house fly back up, the rest settle in the snow
+      const up = Math.abs(x0 + (x1 - x0) * 0.6 - hx) < 2.2 && Math.random() < 0.7;
+      const pos = m.position, rot = m.rotation;
+      tl.to(mat, { opacity: 1, duration: 0.3 }, t0);
+      tl.to(pos, { x: x1, duration: dur, ease: 'sine.inOut' }, t0);
+      tl.to(pos, { z: z0 + (Math.random() - 0.5) * 1.2, duration: dur, ease: 'sine.inOut' }, t0);
+      // fluttering down: a few swoops, each a little lower
+      const swoops = 3 + Math.floor(Math.random() * 2), yEnd = up ? 1.1 + Math.random() * 0.8 : 0.04;
+      for (let k = 0; k < swoops; k++) {
+        const y = y0 + (yEnd - y0) * ((k + 1) / swoops);
+        tl.to(pos, { y, duration: dur / swoops, ease: k % 2 ? 'power1.in' : 'sine.inOut' }, t0 + (k * dur) / swoops);
+      }
+      tl.to(rot, { x: rot.x + 4 + Math.random() * 6, y: rot.y + 3 + Math.random() * 5, z: rot.z + (Math.random() - 0.5) * 8, duration: dur, ease: 'none' }, t0);
+      if (up) {
+        tl.to(pos, { y: 5.5 + Math.random() * 2, x: '+=' + (1 + Math.random() * 2), duration: 1.6, ease: 'power2.in' }, t0 + dur);
+        tl.to(rot, { x: '+=8', duration: 1.6, ease: 'none' }, t0 + dur);
+        tl.to(mat, { opacity: 0, duration: 0.6 }, t0 + dur + 1.0);
+      } else {
+        tl.to(rot, { x: -Math.PI / 2, y: 0, duration: 0.5, ease: 'power2.out' }, t0 + dur - 0.4);
+        tl.to(mat, { opacity: 0, duration: 1.2 }, t0 + dur + 2.2);
+      }
+      tl.add(() => { this.group.remove(m); mat.dispose(); }, t0 + dur + 3.5);
+    }
+    tl.add(() => geo.dispose());
+    this.loops.push(tl);
+    this.sound.rustle();
+  }
+
   /** sleigh-bell sparkles behind a moving pop-up */
   trail(p: Piece, seconds: number, dir: 1 | -1) {
     if (this.reduced()) return;
@@ -560,7 +611,7 @@ export class SpreadLife {
   // ---------------- St. Nick, looked at feature by feature (spread 7)
 
   /** endless little tweens (the ember in the pipe): killed when the page goes */
-  private loops: gsap.core.Tween[] = [];
+  private loops: (gsap.core.Tween | gsap.core.Timeline)[] = [];
 
   /** a flat glowing card laid on a pop-up, riding (and folding) with it */
   private patch(p: Piece, tex: THREE.Texture, w: number, h: number, at: THREE.Vector3, add = true, opacity = 0) {
@@ -898,6 +949,23 @@ export class SpreadLife {
       }
       this.twinkle(p);
       this.sound.fwip();
+      return;
+    }
+    if (name === 'leaves') {
+      // "As dry leaves that before the wild hurricane fly": a gust of paper leaves tumbles down across the
+      // spread, blown to the right; the ones that reach the house are tossed back up to the sky
+      if (undo || instant || this.reduced()) return;
+      this.leaves();
+      return;
+    }
+    if (kind === 'look') {
+      // the camera leans in on a pop-up for a moment (the moon on "The moon on the breast..."), then goes
+      // back to what the step frames
+      if (undo || instant || this.reduced()) return;
+      gsap.delayedCall(0.05, () => {
+        const at = this.focusPoint(id);
+        if (at) window.dispatchEvent(new CustomEvent('book:look', { detail: { x: at.x, y: at.y, z: at.z, last: true, hold: 2.8, k: 1.05, top: 3.6, glide: 1.3 } }));
+      });
       return;
     }
     if (kind === 'appear') {

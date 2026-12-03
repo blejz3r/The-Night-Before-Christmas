@@ -452,14 +452,16 @@ export class SceneSet {
     }
     if (!still) return;
     const g = still.gap / Math.PI;
-    const cs = Math.max(still.floor, smooth((0.4 - g) / 0.32));
+    // (the leaf bows as it turns, so it comes down on the still page sooner than its hinge angle says:
+    // the cards there start lying down a little earlier and keep well inside the angle left to them)
+    const cs = Math.max(still.floor, smooth((0.48 - g) / 0.36));
     const free = still.gap - taken;
     const tanFree = free <= 0 ? 0 : free < Math.PI / 2 - 1e-3 ? Math.tan(free) : Infinity;
     for (const p of this.parts) {
       if (p.side !== still.side) continue;
       let a = (smooth((cs - p.foldStart) / (p.foldEnd - p.foldStart)) * Math.PI) / 2;
       if (tanFree !== Infinity) {
-        const room = p.rMin * tanFree * 0.82;
+        const room = p.rMin * tanFree * 0.6;
         if (room < p.height) a = Math.max(a, Math.acos(Math.max(0, room / p.height)));
       }
       this.lay(p, a, dt);

@@ -514,12 +514,13 @@ addEventListener('book:finale', (e) => {
 // a name called out (the reindeer): the camera glides to it, and after the last one settles back
 addEventListener('book:look', (e) => {
   if (state.kind !== 'spread' || !active || reduced()) return;
-  const d = (e as CustomEvent).detail as { x: number; y: number; z: number; last: boolean };
+  const d = (e as CustomEvent).detail as { x: number; y: number; z: number; last: boolean; hold?: number; k?: number; top?: number; glide?: number };
   gsap.killTweensOf(world.focus);
-  gsap.to(world.focus, { x: d.x, y: Math.min(d.y, 2.4), z: d.z, k: 0.92, duration: 0.65, ease: 'power2.inOut' });
+  const glide = d.glide ?? 0.65;
+  gsap.to(world.focus, { x: d.x, y: Math.min(d.y, d.top ?? 2.4), z: d.z, k: d.k ?? 0.92, duration: glide, ease: 'power2.inOut' });
   if (d.last) {
     const at = { i: state.i, step: state.step };
-    gsap.delayedCall(1.5, () => { if (state.kind === 'spread' && state.i === at.i && state.step === at.step) focusStep(); });
+    gsap.delayedCall(d.hold ? glide + d.hold : 1.5, () => { if (state.kind === 'spread' && state.i === at.i && state.step === at.step) focusStep(); });
   }
 });
 

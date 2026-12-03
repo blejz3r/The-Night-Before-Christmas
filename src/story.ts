@@ -144,20 +144,22 @@ export const story: Spread[] = [
     steps: [
       { actions: ['nudge:snowman'], lines: ['When out on the lawn there arose such a clatter,', 'I sprang from my bed to see what was the matter.'] },
       { focus: 'father', lines: ['Away to the window I flew like a flash,', 'Tore open the shutters and threw up the sash.'], actions: ['father-lean@Tore'] },
-      { focus: 'snowman', actions: ['nudge:moon'], lines: ['The moon on the breast of the new-fallen snow', 'Gave a lustre of midday to objects below,'] },
+      // the camera rises to the moon, then backs out to the whole snowy lawn for "objects below"
+      { actions: ['look:moon', 'nudge:moon'], lines: ['The moon on the breast of the new-fallen snow', 'Gave a lustre of midday to objects below,'] },
     ],
   },
   {
     id: 4,
     title: 'A miniature sleigh',
-    alt: 'A tiny red sleigh pulled by eight reindeer flies across a huge golden moon above a snowy paper village.',
+    alt: 'A tiny red sleigh pulled by eight reindeer flies toward a huge golden moon above a snowy paper village.',
     textPosition: 'bottom-right',
     ground: 'snowNight',
     fx: ['sparkleTrail'],
     pops: [
-      // the big moon as one paper disc on a dowel on the right page, behind the village (it used to be part
-      // of the village picture and was cut in two at the gutter)
-      P(4, 'moon', 1.75, -2.85, 1.75, { y: 1.75, stick: true, src: S(4, 'village'), disc: MOON }),
+      // the big moon as one paper disc on a dowel on the left page, behind the village (it used to be part
+      // of the village picture and was cut in two at the gutter). Left, not right: on the right page it
+      // folded into the sleigh and reindeer as the page turned
+      P(4, 'moon', -1.75, -2.85, 1.75, { y: 1.75, stick: true, src: S(4, 'village'), disc: MOON }),
       // the village across both pages, its moon taken out: cut down the middle at the gutter so each half
       // folds with its own page (like the pine rows on spread 3)
       P(4, 'village-l', -1.6, -2.2, 3.25, { src: S(4, 'village'), crop: [0, 0.5], hole: MOON_HOLE }),
@@ -203,7 +205,7 @@ export const story: Spread[] = [
         // the team's name tags go up, then each one is called out as its name is read
         actions: ['reindeer-tags', 'tag:0@Dasher!', 'tag:1@Dancer!', 'tag:2@Prancer', 'tag:3@Vixen!',
           'tag:4@Comet!', 'tag:5@Cupid!', 'tag:6@Donder', 'tag:7@Blitzen!'] },
-      { focus: 'house', actions: ['nudge:reindeer'],
+      { focus: 'house', actions: ['nudge:reindeer', 'leaves@leaves'],
         lines: [
           'To the top of the porch! to the top of the wall!',
           'Now dash away! dash away! dash away all!”',

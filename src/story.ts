@@ -84,6 +84,8 @@ export interface Step {
   focus?: string;
   /** how far the camera leans in on the focus, 0..1 (default 1: all the way); past 1 it comes closer still */
   zoom?: number;
+  /** desktop: with no `focus`, still come as close as the whole book allows, using the room under the reading slip */
+  near?: boolean;
   /** a pop-up that should not end up under the reading slip while the camera is on `focus` (desktop) */
   clear?: string;
   /**
@@ -138,7 +140,7 @@ export const story: Spread[] = [
       P(1, 'mouse', 0.95, 1.65, 0.42, { idle: 'breathe' }),
     ],
     steps: [
-      { lines: ['’Twas the night before Christmas, when all through the house', 'Not a creature was stirring, not even a mouse;'] },
+      { near: true, lines: ['’Twas the night before Christmas, when all through the house', 'Not a creature was stirring, not even a mouse;'] },
       { focus: 'fireplace', actions: ['nudge:fireplace'], lines: ['The stockings were hung by the chimney with care,', 'In hopes that St. Nicholas soon would be there;'] },
     ],
   },

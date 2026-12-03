@@ -226,6 +226,54 @@ function clearOfSlip(want: Focus, keep: THREE.Box3 | null, subject: THREE.Box3 |
   return want;
 }
 
+/**
+ * Desktop: a view of the whole book that comes as close as the table allows. The plain wide view keeps the
+ * book entirely to the right of the reading slip; this one also uses the room under the paper, as long as
+ * both pages stay on screen above the stars and neither the pop-ups nor the corners of the pages go under
+ * the slip or the top buttons.
+ */
+function nearShot(a: Active): Focus {
+  const wide = { x: 0, y: 1, z: 0, k: 0 };
+  if (single() || world.closed > 0.01) return wide;
+  const r = $('world').getBoundingClientRect();
+  const m = 0.025 * Math.min(r.width, r.height);
+  // (twice the margin at the foot: the boards reach below the pages, and the camera sways a little)
+  const bottom = ($('stars').getBoundingClientRect().top || r.bottom) - r.top - 2 * m;
+  const s = slip.getBoundingClientRect(), t = root.querySelector('.hud-top')!.getBoundingClientRect();
+  const covered = [
+    { x0: s.left - r.left - m, x1: s.right - r.left + m, y0: s.top - r.top - m, y1: s.top + slipText.offsetHeight - r.top + m },
+    { x0: t.left - r.left - m, x1: t.right - r.left + m, y0: t.top - r.top - m, y1: t.bottom - r.top + m },
+  ];
+  const corners = (box: THREE.Box3) => [box.min.x, box.max.x].flatMap((x) => [box.min.y, box.max.y].flatMap((y) => [box.min.z, box.max.z].map((z) => new THREE.Vector3(x, y, z))));
+  const pages = [-6.05, 6.05].flatMap((x) => [-3.33, 3.33].map((z) => new THREE.Vector3(x, 0, z)));
+  const standing = [...a.life.set.pieces.keys()].map((id) => a.life.focusBox(id)).filter((box): box is THREE.Box3 => !!box && !box.isEmpty()).map(corners);
+  const parts = [...standing, ...pages.map((p) => [p])], every = parts.flat();
+  const frame = (pts: THREE.Vector3[], f: Focus) => world.frameOf(pts, f, bookTo.fit, bookTo.shiftX);
+  const fits = (f: Focus) => parts.every((pts) => {
+    const b = frame(pts, f);
+    return b.x0 >= m && b.x1 <= b.vw - m && b.y0 >= m && b.y1 <= bottom && !covered.some((c) => b.x0 < c.x1 && b.x1 > c.x0 && b.y0 < c.y1 && b.y1 > c.y0);
+  });
+  /** at this zoom: of the aims that fit, the one that sets the book nearest the middle of the table */
+  const aimAt = (k: number) => {
+    let best: Focus | null = null, off = Infinity;
+    for (let x = -2; x <= 9; x += 0.25) for (let y = 0; y <= 4; y += 0.25) {
+      const f = { x, y, z: 0.2, k };
+      if (!fits(f)) continue;
+      const b = frame(every, f);
+      const d = Math.abs(b.x0 + b.x1 - b.vw) + Math.abs(b.y0 + b.y1 - bottom - m);
+      if (d < off) { off = d; best = f; }
+    }
+    return best;
+  };
+  // the closest zoom that has such an aim, by halving
+  let found: Focus | null = null;
+  for (let n = 0, lo = 0, hi = 1.2; n < 7; n++) {
+    const k = (lo + hi) / 2, f = aimAt(k);
+    if (f) { found = f; lo = k; } else hi = k;
+  }
+  return found ?? wide;
+}
+
 /** lean the camera in on what this step is about (or back out to the whole spread) */
 function focusStep() {
   if (state.kind !== 'spread' || !active) { gsap.to(world.focus, { k: 0, duration: 0.6, ease: 'power2.inOut' }); return; }
@@ -233,6 +281,7 @@ function focusStep() {
   const id = st.focus;
   const at = id ? active.life.focusPoint(id) : null;
   gsap.killTweensOf(world.focus);
+  if (st.near) { gsap.to(world.focus, { ...nearShot(active), duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' }); return; }
   if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.5, ease: 'power3.inOut' }); return; }
   // a marked point ('santa.face') is looked at where it is; a pop-up's middle is kept to a comfortable height
   const top = id?.includes('.') ? 2.6 : 1.9;

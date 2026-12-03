@@ -63,8 +63,6 @@ function layout() {
   slip.classList.toggle('flow', single());
   room?.hideProps(single());
   verseFades();
-  // phones: lean in so the pop-ups fill the width (the outer page margins crop a little)
-  world.raise = 0;
   fitSlip();
   placeBook(false);
 }

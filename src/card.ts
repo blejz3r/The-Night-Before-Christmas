@@ -51,7 +51,6 @@ export class VerseCard {
               cap.appendChild(document.createTextNode(m[1].slice(-1)));
               word = m[2];
               line.classList.add('capped');
-              span.classList.add('capword');
             }
           }
           if (cap) span.append(cap, word);

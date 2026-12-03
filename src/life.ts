@@ -176,7 +176,7 @@ export class SpreadLife {
   prime() {
     for (const p of this.set.pieces.values()) {
       const e = p.pop.enter ?? 'popup';
-      if (e === 'flyInRight' || e === 'dropDown' || e === 'pop') this.fade(p, 0);
+      if (e === 'flyInRight' || e === 'pop') this.fade(p, 0);
     }
   }
 
@@ -196,10 +196,6 @@ export class SpreadLife {
         });
         this.trail(p, 1.9, 1);
         this.sound.bells();
-      } else if (e === 'dropDown') {
-        this.fade(p, 1, 0.12);
-        p.acts.forEach((a) => gsap.fromTo(a.position, { y: 2.6 }, { y: 0, duration: 0.75, ease: 'bounce.out' }));
-        gsap.delayedCall(0.4, () => { this.soot(p); this.sound.thump(); });
       } else if (e === 'pop') {
         this.fade(p, 1, 0.3);
         p.acts.forEach((a) => gsap.fromTo(a.scale, { x: 0.6, y: 0.6, z: 0.6 }, { x: 1, y: 1, z: 1, duration: 0.6, ease: 'back.out(2.2)' }));
@@ -460,10 +456,6 @@ export class SpreadLife {
 
   // ---------------- named actions (story.ts)
 
-  /** every moment of a step, at once (arriving at a step, or skipping) */
-  run(step: number, instant: boolean) {
-    for (const name of this.set.spread.steps[step]?.actions ?? []) this.fire(name, instant);
-  }
   reset(step: number) {
     for (const name of this.set.spread.steps[step]?.actions ?? []) {
       try { this.act(name.split('@')[0], false, true); } catch (e) { console.warn(e); }

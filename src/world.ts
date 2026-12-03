@@ -663,8 +663,6 @@ export class World {
   /** slow camera drift on (off for reduced motion) and the time it follows */
   drift = true;
   clock = 0;
-  /** move the open book up the screen by this fraction of its height (desktop: room for the reading slip below) */
-  raise = 0;
   /** move the open book right by this many pixels (desktop: the reading slip has the left column) */
   shiftX = 0;
   private dirty = true;
@@ -1090,9 +1088,8 @@ export class World {
     );
     this.camera.lookAt(cx, cy, cz);
     const vw = this.canvas.clientWidth || window.innerWidth, vh = this.canvas.clientHeight || window.innerHeight;
-    const oy = this.raise * (1 - this.closed) * vh;
     const ox = -shiftX * (1 - this.closed);
-    if (oy > 0.5 || ox < -0.5) this.camera.setViewOffset(vw, vh, ox, oy, vw, vh);
+    if (ox < -0.5) this.camera.setViewOffset(vw, vh, ox, 0, vw, vh);
     else if (this.camera.view?.enabled) this.camera.clearViewOffset();
   }
 }

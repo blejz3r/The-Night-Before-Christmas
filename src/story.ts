@@ -6,10 +6,9 @@
  * A pop-up stands upright with its foot at (x, z) and is `h` tall; its width follows the picture.
  */
 
-export type Enter = 'popup' | 'flyInRight' | 'dropDown' | 'pop';
+export type Enter = 'popup' | 'flyInRight' | 'pop';
 export type Idle = 'sway' | 'bob' | 'breathe' | null;
 export type FxName = 'snow' | 'soot' | 'sparkleTrail' | 'nameTags' | 'fireGlow';
-export type TextPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'bottom-center';
 export type Ground = 'parlour' | 'bedroom' | 'snow' | 'roof' | 'hearth' | 'snowNight';
 
 export interface Pop {
@@ -101,7 +100,6 @@ export interface Spread {
   id: number;
   title: string;
   alt: string;
-  textPosition: TextPosition;
   /** what is printed flat on the pages */
   ground: Ground;
   pops: Pop[];
@@ -130,7 +128,6 @@ export const story: Spread[] = [
     id: 1,
     title: 'The quiet house',
     alt: 'A cut-paper living room at night: stockings on the fireplace, a decorated tree, an armchair, and a tiny mouse asleep on the rug.',
-    textPosition: 'top-right',
     ground: 'parlour',
     fx: ['fireGlow'],
     pops: [
@@ -148,7 +145,6 @@ export const story: Spread[] = [
     id: 2,
     title: 'Visions of sugar-plums',
     alt: 'Three children asleep under a patchwork quilt, with dream bubbles of sugar-plums and candy floating above them.',
-    textPosition: 'bottom-left',
     ground: 'bedroom',
     pops: [
       P(2, 'window', -3.3, -2.15, 3.9),
@@ -168,7 +164,6 @@ export const story: Spread[] = [
     id: 3,
     title: 'Away to the window',
     alt: 'A red cut-paper house in the snow under a full moon. Father in his nightcap leans out of the upper window. A snowman stands in the yard.',
-    textPosition: 'top-left',
     ground: 'snow',
     fx: ['snow'],
     pops: [
@@ -191,7 +186,6 @@ export const story: Spread[] = [
     id: 4,
     title: 'A miniature sleigh',
     alt: 'A tiny red sleigh pulled by eight reindeer flies toward a huge golden moon above a snowy paper village.',
-    textPosition: 'bottom-right',
     ground: 'snowNight',
     fx: ['sparkleTrail'],
     pops: [
@@ -225,7 +219,6 @@ export const story: Spread[] = [
     id: 5,
     title: 'On the rooftop',
     alt: 'Santa’s sleigh full of gifts and eight reindeer in a line on a snowy paper rooftop under the moon.',
-    textPosition: 'top-left',
     ground: 'roof',
     fx: ['nameTags'],
     pops: [
@@ -280,7 +273,6 @@ export const story: Spread[] = [
     id: 6,
     title: 'Down the chimney',
     alt: 'Santa with his sack of toys bursts out of the fireplace in a puff of cut-paper soot, in a cozy living room with a tree and an armchair.',
-    textPosition: 'top-right',
     ground: 'hearth',
     fx: ['soot'],
     pops: [
@@ -300,7 +292,6 @@ export const story: Spread[] = [
     id: 7,
     title: 'A right jolly old elf',
     alt: 'St. Nicholas, round and merry with his sack of toys, stands in the firelit room while the narrator peeks over the back of the armchair, beside a felt Christmas tree and a pile of presents.',
-    textPosition: 'bottom-left',
     ground: 'hearth',
     pops: [
       // the narrator, peeking over the back of the armchair to watch him
@@ -360,7 +351,6 @@ export const story: Spread[] = [
     id: 8,
     title: 'A wink and a nod',
     alt: 'Santa rises up the chimney above a mantel of full stockings, with a finger beside his nose, between two felt Christmas trees.',
-    textPosition: 'bottom-left',
     ground: 'hearth',
     pops: [
       // the chimney above the mantel is painted open: its inside is drawn as sooty brick (flue), not left black
@@ -391,7 +381,6 @@ export const story: Spread[] = [
     id: 9,
     title: 'Merry Christmas to all',
     alt: 'Santa waves goodbye from his sleigh as eight reindeer carry him across the moon, trailing sparkling stars over a sleeping paper village.',
-    textPosition: 'bottom-center',
     ground: 'snowNight',
     fx: ['sparkleTrail'],
     pops: [

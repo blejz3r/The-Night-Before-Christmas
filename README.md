@@ -103,7 +103,7 @@ back cover.
 
 ## Credits
 
-Poem: Clement Clarke Moore, 1823 (public domain). Illustrations: original, created with Magnific.
+Poem: Clement Clarke Moore, 1823 (public domain). Illustrations: custom artwork for this book.
 Narration: Tasleem Khan for LibriVox (public domain), archive.org/details/visitfrom_saint_nicholas_0912_librivox.
 Fonts: IM Fell English and Cormorant Garamond (SIL Open Font License) via Fontsource. Animation: GSAP.
 Sound effects (all CC0, public domain), trimmed and re-encoded for the book: page turns from Kenney’s RPG Audio

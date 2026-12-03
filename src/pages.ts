@@ -680,16 +680,29 @@ export function paintBackCover(): HTMLCanvasElement {
   c.textAlign = 'center'; c.textBaseline = 'middle';
   emboss(c, () => { c.fillStyle = g; c.font = 'italic 96px "IM Fell English", Georgia, serif'; c.fillText('The End', cx, 420); });
   emboss(c, () => { c.fillStyle = g; c.fillRect(cx - 120, 490, 240, 2); });
-  c.fillStyle = 'rgba(236,200,120,.9)';
-  c.font = 'italic 600 21px "Cormorant Garamond", Georgia, serif';
-  const lines = [
-    'Poem: Clement Clarke Moore, 1823 (public domain).',
-    'Illustrations: original, created with Magnific.',
-    'Narration: Tasleem Khan for LibriVox (public domain).',
-    'Pop-up book engine adapted from “Illustrated History of',
-    'Salsa Dance” by Takeshi Young / Salsa Vida (CC BY 4.0).',
-    'Sound effects: Kenney and BigSoundBank (CC0).',
+  // credits: a bold heading for each, its detail in italic beside it; a detail's second line sits under it
+  const credits: [string, ...string[]][] = [
+    ['Poem', 'Clement Clarke Moore, 1823'],
+    ['Illustrations', 'custom artwork for this book'],
+    ['Narration', 'Tasleem Khan for LibriVox'],
+    ['Sound effects', 'Kenney and BigSoundBank (CC0)'],
+    ['Pop-up engine', 'adapted from “Illustrated History of Salsa Dance”', 'by Takeshi Young / Salsa Vida (CC BY 4.0)'],
   ];
-  lines.forEach((l, i) => c.fillText(l, cx, 786 + i * 28));
+  const bold = '700 26px "Cormorant Garamond", Georgia, serif';
+  const italic = 'italic 600 26px "Cormorant Garamond", Georgia, serif';
+  c.textAlign = 'left';
+  let y = 650;
+  for (const [head, ...detail] of credits) {
+    c.font = bold;
+    const hw = c.measureText(`${head}: `).width;
+    c.font = italic;
+    const x = cx - (hw + c.measureText(detail[0]).width) / 2;
+    c.fillStyle = '#f6dc9a'; c.font = bold; c.fillText(`${head}:`, x, y);
+    c.fillStyle = 'rgba(236,200,120,.88)'; c.font = italic; c.fillText(detail[0], x + hw, y);
+    c.textAlign = 'center';
+    for (const more of detail.slice(1)) { y += 32; c.fillText(more, cx, y); }
+    c.textAlign = 'left';
+    y += 44;
+  }
   return canvas;
 }

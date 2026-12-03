@@ -238,10 +238,14 @@ button:focus-visible, a:focus-visible, .again.ring { outline: 2px solid #f3cf72;
   position: fixed; left: 0; right: 0; text-align: center; pointer-events: none;
   bottom: clamp(22px, 9vh, 90px);
   font-family: var(--display); font-style: italic; font-weight: 600; font-size: clamp(17px, 1.6vw, 24px);
-  letter-spacing: .16em; color: #f3dfae; text-shadow: 0 2px 12px rgba(0, 0, 0, .8);
+  letter-spacing: .02em; line-height: 1.25; color: #f3dfae; text-shadow: 0 2px 12px rgba(0, 0, 0, .8);
   opacity: 0; transition: opacity .6s;
 }
-#app[data-state='cover']:not(.is-loading) .hint { opacity: 1; animation: hint 2.8s ease-in-out infinite; }
+.hint span { display: block; }
+.hint-sub { margin-top: 2px; padding: 0 16px; font-weight: 500; font-size: .72em; text-wrap: balance; }
+#app[data-state='cover']:not(.is-loading) .hint { opacity: 1; }
+/* only the first line breathes; the advice under it stays readable */
+#app[data-state='cover']:not(.is-loading) .hint-main { animation: hint 2.8s ease-in-out infinite; }
 @keyframes hint { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 
 /* -------------------------------------------------------------- loader */
@@ -303,6 +307,6 @@ button:focus-visible, a:focus-visible, .again.ring { outline: 2px solid #f3cf72;
 
 /* -------------------------------------------------------------- reduced motion */
 @media (prefers-reduced-motion: reduce) {
-  .foil, .flame, #app.is-closed .hint { animation: none !important; }
+  .foil, .flame, #app.is-closed .hint-main { animation: none !important; }
   #app[data-state='cover']:not(.is-loading) .hint { opacity: 1; }
 }

@@ -2,6 +2,7 @@ import '@fontsource/im-fell-english/400.css';
 import '@fontsource/im-fell-english/400-italic.css';
 import '@fontsource/cormorant-garamond/500.css';
 import '@fontsource/cormorant-garamond/600-italic.css';
+import '@fontsource/cormorant-garamond/700.css';
 import './style.css';
 import gsap from 'gsap';
 import * as THREE from 'three';
@@ -237,7 +238,7 @@ function hud() {
   if (state.kind !== 'spread' && root.classList.contains('finale')) { root.classList.remove('finale'); placeBook(false); }
 }
 function announce() {
-  if (state.kind === 'cover') live.textContent = '’Twas the Night Before Christmas, by Clement Clarke Moore, 1823. A pop-up storybook. Press the right arrow, space, or tap to open.' + (single() ? ` ${$('phone-note').textContent}` : '');
+  if (state.kind === 'cover') live.textContent = '’Twas the Night Before Christmas, by Clement Clarke Moore, 1823. A pop-up storybook. Press the right arrow, space, or tap to open. For the best experience, choose Read to me.' + (single() ? ` ${$('phone-note').textContent}` : '');
   else if (state.kind === 'end') live.textContent = 'The End. Press Read again to return to the cover.';
   else if (active) {
     const sp = story[state.i];
@@ -511,7 +512,14 @@ function setNarrating(on: boolean) {
   if (!on) { pageStop = null; audio.pause(); return; }
   if (!audio.src) audio.src = NARRATION.src;
   if (state.kind === 'end') { home(); return; }
-  if (state.kind === 'cover') { next(); return; }
+  if (state.kind === 'cover') {
+    // the voice only starts once the cover is nearly open, and Safari refuses a play() that late unless
+    // the same audio element was first played inside the click: claim it here, silently
+    void audio.play().catch(() => {});
+    audio.pause();
+    next();
+    return;
+  }
   syncNarration();
 }
 function syncNarration() {
@@ -844,6 +852,7 @@ async function boot() {
     document.fonts.load('24px "IM Fell English"'),
     document.fonts.load('italic 24px "IM Fell English"'),
     document.fonts.load('italic 600 24px "Cormorant Garamond"'),
+    document.fonts.load('700 24px "Cormorant Garamond"'),
     document.fonts.load('500 24px "Cormorant Garamond"'),
   ]).catch(() => undefined);
   strip.style.transform = 'scaleX(.25)';

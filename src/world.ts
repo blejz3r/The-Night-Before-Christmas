@@ -923,6 +923,14 @@ export class World {
       this.renderer.initTexture(t);
       await breathe();
     }
+    // and its shaders (the printed card backs among them), compiled in the background where the browser
+    // can: otherwise the first frame that shows the spread stops for about a tenth of a second to build them
+    if (this.sets.get(set.index) !== set) return;
+    const was = [set.sides['-1'].visible, set.sides['1'].visible];
+    set.setVisible(true); // (only what is visible is compiled: the materials are gathered right away)
+    const jobs = [this.renderer.compileAsync(set.sides['-1'], this.camera, this.scene), this.renderer.compileAsync(set.sides['1'], this.camera, this.scene)];
+    set.sides['-1'].visible = was[0]; set.sides['1'].visible = was[1];
+    await Promise.all(jobs).catch(() => undefined);
   }
 
   /**

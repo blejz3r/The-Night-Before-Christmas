@@ -435,6 +435,29 @@ export class SpreadLife {
     gsap.delayedCall(seconds, stop);
   }
 
+  /** soft white thistle-down drifting up and back from a pop-up as it rises */
+  private thistle(p: Piece, seconds: number) {
+    if (this.reduced()) return;
+    this.ensureParticles();
+    const mat = new THREE.SpriteMaterial({ map: SNOW, color: '#fff7e6', transparent: true, depthWrite: false });
+    let acc = 0;
+    const at = new THREE.Vector3();
+    const stop = this.world.onTick((dt) => {
+      acc += dt * 14;
+      while (acc >= 1) {
+        acc -= 1;
+        p.marker.getWorldPosition(at);
+        const s = new THREE.Sprite(mat.clone());
+        const k = 0.07 + Math.random() * 0.1;
+        s.scale.set(k, k, k);
+        s.position.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 0.9, -0.35 + (Math.random() - 0.5) * 0.3, 0.12));
+        this.group.add(s);
+        this.particles.push({ s, v: new THREE.Vector3(-0.15 - Math.random() * 0.35, 0.25 + Math.random() * 0.35, (Math.random() - 0.5) * 0.2), life: 0, max: 2.2 + Math.random() * 1.2, spin: 0 });
+      }
+    });
+    gsap.delayedCall(seconds, stop);
+  }
+
   // ---------------- named actions (story.ts)
 
   /** every moment of a step, at once (arriving at a step, or skipping) */
@@ -1093,6 +1116,18 @@ export class SpreadLife {
         tl.add(() => { this.puff(f.at, 26, 1.6); this.sound.fwip(); }, 1.12);
         tl.add(() => this.fade(p, 0), 1.36);
         this.sound.fwip();
+        break;
+      }
+      case 'sleigh-lift': {
+        // "away they all flew like the down of a thistle": the sleigh rises off its dowel and hangs in
+        // the air, shedding a drift of thistle-down
+        const p = this.p('sleigh');
+        for (const a of p.acts) gsap.killTweensOf(a.position);
+        if (undo) { for (const a of p.acts) gsap.to(a.position, { y: 0, duration: 0.6, ease: 'power2.inOut' }); break; }
+        if (instant || this.reduced()) { for (const a of p.acts) a.position.y = 0.55; break; }
+        for (const a of p.acts) gsap.to(a.position, { y: 0.55, duration: 1.5, ease: 'sine.inOut' });
+        this.thistle(p, 2.2);
+        this.sound.bells(2);
         break;
       }
       case 'sleigh-fly-away': {

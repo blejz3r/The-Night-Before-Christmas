@@ -300,7 +300,9 @@ export class SceneSet {
           const [mf, mb] = makeMesh(u0, u1, pw);
           mf.position.y = lift; mb.position.y = lift;
           idle.add(mf, mb);
-          if (pop.stick && lift > 0 && pop.x >= s.a && pop.x <= s.b) idle.add(stickMesh(x0 - cx + w / 2));
+          // the dowel is planted in the page (on the hinge, so it folds with the card) and not carried by the
+          // card's own motion: a sleigh that lifts off or flies away leaves its dowel standing
+          if (pop.stick && lift > 0 && pop.x >= s.a && pop.x <= s.b) hinge.add(stickMesh(x0 - cx + w / 2));
           this.sides[String(s.side) as '1' | '-1'].add(hinge);
           const near = s.side === 1 ? 0.03 : -W + 0.03, far = s.side === 1 ? W - 0.03 : -0.03;
           const fit = Math.min(1, (far - near) / pw);

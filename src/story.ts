@@ -53,6 +53,19 @@ export interface Pop {
   marks?: Record<string, [number, number][]>;
 }
 
+/** the named moments in life.ts that need no pop-up id */
+export type Moment =
+  | 'father-lean' | 'reindeer-tags' | 'reindeer-hop' | 'stockings-fill' | 'santa-rise'
+  | 'sleigh-lift' | 'sleigh-fly-away' | 'finale-script' | 'leaves';
+/** the beats of St. Nick's face on spread 7 (life.ts face()) */
+export type FaceBeat =
+  | 'eyes' | 'dimples' | 'cheeks' | 'nose' | 'mouth' | 'beard' | 'pipe' | 'smoke' | 'glow' | 'jelly' | 'plump' | 'elf';
+/** moments done to one pop-up, named after the colon ('nudge:sleigh') */
+export type PieceMoment = 'nudge' | 'jiggle' | 'soot' | 'dash' | 'appear' | 'drop' | 'giggle' | 'look';
+export type Action = Moment | `${PieceMoment}:${string}` | `face:${FaceBeat}` | `tag:${number}`;
+/** an action, optionally held until a word is read: 'santa-rise@up', 'giggle:father@laughed#2' */
+export type Cue = Action | `${Action}@${string}`;
+
 export interface Step {
   lines: string[];
   /** the camera leans in on this pop-up while the step is read (omit for the whole spread) */
@@ -64,7 +77,7 @@ export interface Step {
    * 'nudge:<id>' (a paper hop and a twinkle), 'jiggle:<id>', 'soot:<id>', 'dash:<id>'.
    * Add '@word' to hold a moment until that word is read ('santa-rise@up' waits for "up the chimney").
    */
-  actions?: string[];
+  actions?: Cue[];
   finale?: boolean;
 }
 
@@ -355,7 +368,7 @@ export const story: Spread[] = [
       P(8, 'border-bottom', -3.1, 2.6, 0.62),
     ],
     steps: [
-      { focus: 'sleigh', lines: ['He sprang to his sleigh, to his team gave a whistle,', 'And away they all flew like the down of a thistle.'] },
+      { focus: 'sleigh', actions: ['sleigh-lift@flew'], lines: ['He sprang to his sleigh, to his team gave a whistle,', 'And away they all flew like the down of a thistle.'] },
       {
         lines: ['But I heard him exclaim, ere he drove out of sight,', '“Merry Christmas to all, and to all a good-night!”'],
         actions: ['sleigh-fly-away@drove', 'finale-script@Merry'],

@@ -798,6 +798,19 @@ async function skipTo(i: number, step: number) {
   reducedFlag = was;
 }
 if (import.meta.env.DEV) {
+  // the types catch a misspelt moment; this catches what they can't: a pop-up id that isn't on the
+  // spread, or a cue word that isn't in the step's lines (either one would silently do nothing)
+  story.forEach((sp, i) => sp.steps.forEach((st, k) => {
+    const ids = new Set(sp.pops.map((p) => p.id));
+    const words = st.lines.flatMap((ln) => ln.split(' ')).map(letters);
+    for (const name of st.actions ?? []) {
+      const [act, cue] = name.split('@');
+      const [kind, id] = act.split(':');
+      if (id && kind !== 'face' && kind !== 'tag' && !ids.has(id)) console.warn(`story: spread ${i + 1} step ${k + 1}: no pop-up "${id}" for "${name}"`);
+      const [w, nth] = (cue ?? '').split('#');
+      if (cue && words.filter((x) => x === letters(w)).length < Number(nth || 1)) console.warn(`story: spread ${i + 1} step ${k + 1}: cue word "${cue}" is not in the lines`);
+    }
+  }));
   (window as unknown as { __book: unknown }).__book = {
     next, prev, home, skipTo, gsap, audio, sound, world, room, life: () => active?.life,
     setReduced: (v: boolean) => { reducedFlag = v; },

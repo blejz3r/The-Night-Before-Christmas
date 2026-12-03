@@ -149,7 +149,9 @@ export class SpreadLife {
     // in looking as it should rather than changing after it lands. The closing words wait for land().
     if (step > 0) {
       for (let k = 0; k <= step; k++) for (const name of set.spread.steps[k]?.actions ?? []) {
-        if (!name.startsWith('finale-script')) this.fire(name, true);
+        // the name tags hang free above the team: out during the turn they float over the folding house,
+        // so they wait and grow in once the page has landed (land())
+        if (!name.startsWith('finale-script') && name !== 'reindeer-tags') this.fire(name, true);
       }
       this.preset = step;
     }
@@ -208,6 +210,9 @@ export class SpreadLife {
     if (step > 0) {
       for (let k = 0; k <= step; k++) for (const name of this.set.spread.steps[k]?.actions ?? []) {
         if (this.preset < step || name.startsWith('finale-script')) this.fire(name, true);
+        else if (name === 'reindeer-tags') {
+          this.set.tags.forEach((g, i) => { if (this.reduced()) g.scale.setScalar(1); else gsap.to(g.scale, { x: 1, y: 1, z: 1, duration: 0.45, delay: 0.15 + i * 0.07, ease: 'back.out(2.6)' }); });
+        }
       }
     }
     this.startIdles();
@@ -369,7 +374,7 @@ export class SpreadLife {
     const tl = gsap.timeline({ onComplete: () => { tl.kill(); } });
     for (let i = 0; i < 40; i++) {
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colours[i % colours.length], transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-      const sc = 1.7 + Math.random() * 1.1;
+      const sc = 0.95 + Math.random() * 0.55;
       m.scale.setScalar(sc);
       const x0 = hx - 4.5 + Math.random() * 5.5, z0 = -2.2 + Math.random() * 4.2, y0 = 2.6 + Math.random() * 1.8;
       m.position.set(x0, y0, z0);

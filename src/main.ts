@@ -169,7 +169,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const stars = Array.from(document.querySelectorAll<HTMLElement>('#stars button'));
 stars.forEach((s, k) => s.setAttribute('aria-label', `Page ${k + 1}: ${story[k].title}`));
+/** the spreads with a fireplace on them: the only ones where the fire is heard */
+const HEARTH = new Set(story.map((sp, k) => (sp.ground === 'parlour' || sp.ground === 'hearth' ? k : -1)));
 function hud() {
+  sound.hearth(state.kind === 'spread' && HEARTH.has(state.i));
   const i = state.kind === 'spread' ? state.i : state.kind === 'end' ? story.length : -1;
   stars.forEach((s, k) => { s.classList.toggle('on', k === i); s.classList.toggle('done', k < i); s.setAttribute('aria-current', k === i ? 'page' : 'false'); });
   root.dataset.state = state.kind;
@@ -575,6 +578,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (drag.onBook && state.kind === 'spread' && active && !busy && !queue.length) {
     if (!drag.scrubbing) {
       drag.scrubbing = true;
+      // the paper is heard as soon as the hand lifts it, not only once the turn is let go
+      sound.rustle();
       clearCues();
       gsap.killTweensOf(world.focus);
       world.focus.k = 0;
@@ -626,7 +631,6 @@ async function settle(target: number) {
   const B = await activate(target, false, target > from ? 0 : story[target].steps.length - 1);
   state = { kind: 'spread', i: target, step: target > from ? 0 : story[target].steps.length - 1 };
   hud();
-  sound.rustle();
   const t = 0.35 + remaining * 1.6;
   const landed = holdVerse(A, t);
   await tweenWorld({ pos: target }, t);

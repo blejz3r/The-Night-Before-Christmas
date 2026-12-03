@@ -26,6 +26,9 @@ export class Sound {
   private clips: Clips = { pages: [] };
   private loading: Promise<void> | null = null;
   private lastPage = -1;
+  /** the fire is only heard on the pages with a fireplace on them */
+  private hearthOn = false;
+  private fireLevel = 0.05;
 
   private ensure() {
     if (this.ac) return this.ac;
@@ -135,6 +138,18 @@ export class Sound {
     this.room = { src, gain };
   }
 
+  /** turn the fire up on a page with a fireplace, and down to nothing elsewhere */
+  hearth(on: boolean) {
+    if (on === this.hearthOn) return;
+    this.hearthOn = on;
+    const ac = this.ac, f = this.fire;
+    if (!ac || !f) return;
+    const g = f.gain.gain;
+    g.cancelScheduledValues(ac.currentTime);
+    g.setValueAtTime(g.value, ac.currentTime);
+    g.linearRampToValueAtTime(on ? this.fireLevel : 0, ac.currentTime + (on ? 1.8 : 1.2));
+  }
+
   /** the fire: the recorded loop if it decoded, else a low hiss bed + random pops */
   private startFire() {
     const ac = this.ac, m = this.master;
@@ -150,7 +165,8 @@ export class Sound {
       while (b > a && Math.abs(d[b]) < 1e-4) b--;
       src.loopStart = a / rec.sampleRate; src.loopEnd = (b + 1) / rec.sampleRate;
       const gain = ac.createGain(); gain.gain.value = 0;
-      gain.gain.linearRampToValueAtTime(0.5, ac.currentTime + 1.5);
+      this.fireLevel = 0.32;
+      gain.gain.linearRampToValueAtTime(this.hearthOn ? this.fireLevel : 0, ac.currentTime + 1.5);
       src.connect(gain).connect(m);
       src.start(0, src.loopStart);
       this.fire = { src, gain };
@@ -160,13 +176,14 @@ export class Sound {
     src.buffer = this.noise; src.loop = true;
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520;
     const gain = ac.createGain(); gain.gain.value = 0;
-    gain.gain.linearRampToValueAtTime(0.05, ac.currentTime + 1.5);
+    this.fireLevel = 0.05;
+    gain.gain.linearRampToValueAtTime(this.hearthOn ? this.fireLevel : 0, ac.currentTime + 1.5);
     src.connect(lp).connect(gain).connect(m);
     src.start();
     this.fire = { src, gain };
     const pop = () => {
       if (!this.fire || !this.ac) return;
-      this.crackle();
+      if (this.hearthOn) this.crackle();
       this.crackleTimer = window.setTimeout(pop, 70 + Math.random() * 520);
     };
     pop();
@@ -209,7 +226,7 @@ export class Sound {
       let i = Math.floor(Math.random() * p.length);
       if (p.length > 1 && i === this.lastPage) i = (i + 1) % p.length;
       this.lastPage = i;
-      this.play(p[i], { vol: 0.25, rate: 0.92 + Math.random() * 0.14 });
+      this.play(p[i], { vol: 0.55, rate: 0.92 + Math.random() * 0.14 });
       return;
     }
     this.burst({ type: 'bandpass', f0: 2600, f1: 1400, q: 0.5, dur: 0.55, vol: 0.12, attack: 0.08 }); }

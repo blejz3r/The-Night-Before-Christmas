@@ -69,11 +69,13 @@ html.has-room .table { background: #120b06; }
 #app[data-state='end'] .endui { opacity: 1; pointer-events: auto; }
 
 /* -------------------------------------------------------------- the reading slip
-   One torn paper slip under the book, in the same place for the whole story. It is sized for
-   four lines so it never jumps; every line starts on one left edge and the drop cap hangs in the margin. */
+   One torn paper slip beside the book, in the same place for the whole story. Its width and type size
+   are set from the longest verse line (fitSlip in main.ts), so a line of the poem is never broken;
+   every line starts on one left edge and the drop cap hangs in the margin. */
 .cards { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 .slip {
-  /* a narrow column of its own at the top left, growing down as the verse goes on; the book has the rest */
+  /* a column of its own at the top left, growing down as the verse goes on; the book has the rest
+     (the width and size here are only the fallback until fitSlip has measured the verse) */
   position: absolute; left: max(28px, 2.4vw); top: max(78px, 10vh);
   width: min(26.5vw, 395px); overflow: hidden;
   font-family: var(--serif); color: var(--ink);
@@ -91,7 +93,7 @@ html.has-room .table { background: #120b06; }
 }
 .slip-text {
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr);
-  padding: 1.15em 1.2em 1.25em 3.2em;
+  padding: 1.05em 1.15em 1.2em 3em;
 }
 .verse { grid-area: 1 / 1; align-self: center; justify-self: start; max-width: 100%; }
 .slip-head {
@@ -103,11 +105,13 @@ html.has-room .table { background: #120b06; }
 .slip-head i { flex: 0 0 1.4em; height: 1px; background: currentColor; opacity: .45; }
 .stanza { margin: 0 0 .75em; }
 .stanza:last-of-type { margin-bottom: 0; }
-/* one left edge for every line; a line too long for the slip wraps with a hanging indent */
+/* one left edge for every line; on desktop a verse line is never broken (the slip is sized for the longest);
+   on a phone a line too long for the screen wraps with a hanging indent */
 .ln { display: block; position: relative; padding-left: 1.1em; text-indent: -1.1em; }
+.slip:not(.flow) .ln { white-space: nowrap; }
 .nb { white-space: nowrap; }
 .dropcap {
-  position: absolute; right: calc(100% + .16em); top: .02em;
+  position: absolute; right: calc(100% + .05em); top: .02em;
   font-size: 3.05em; line-height: 1; text-indent: 0;
   color: #a4202c; text-shadow: 1px 1px 0 rgba(110, 20, 20, .22);
 }

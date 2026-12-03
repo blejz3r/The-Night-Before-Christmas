@@ -148,9 +148,11 @@ export function paintSpread(sp: Spread, index: number, total: number, k = 1): HT
   c.font = 'italic 26px "IM Fell English", Georgia, serif';
   c.fillText(sp.title, 75, 937, W * 0.44);
   c.textAlign = 'right';
-  c.font = '18px ui-monospace, Menlo, monospace';
-  const num = String(index + 1).padStart(2, '0');
-  c.fillText(`’TWAS THE NIGHT BEFORE CHRISTMAS  ·  ${num} / ${String(total).padStart(2, '0')}`, W - 75, 938, W * 0.44);
+  // the running foot in the book's own face, letterspaced capitals as on a printed page
+  c.font = '19px "IM Fell English", Georgia, serif';
+  (c as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '2.5px';
+  c.fillText(`’TWAS THE NIGHT BEFORE CHRISTMAS  ·  ${index + 1} / ${total}`, W - 75, 938, W * 0.44);
+  (c as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px';
 
   // paper fibres
   for (let i = 0; i < 22000; i++) {

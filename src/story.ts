@@ -225,7 +225,7 @@ export const story: Spread[] = [
     steps: [
       { actions: ['drop:santa@bound.'], lines: ['As I drew in my head, and was turning around,', 'Down the chimney St. Nicholas came with a bound.'] },
       { focus: 'santa', actions: ['soot:santa@soot;'], lines: ['He was dressed all in fur, from his head to his foot,', 'And his clothes were all tarnished with ashes and soot;'] },
-      { focus: 'gifts', actions: ['nudge:gifts'], lines: ['A bundle of toys he had flung on his back,', 'And he looked like a peddler just opening his pack.'] },
+      { focus: 'fireplace', actions: ['nudge:gifts'], lines: ['A bundle of toys he had flung on his back,', 'And he looked like a peddler just opening his pack.'] },
     ],
   },
   {

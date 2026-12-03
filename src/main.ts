@@ -46,7 +46,49 @@ function layout() {
   slip.classList.toggle('flow', single());
   // phones: lean in so the pop-ups fill the width (the outer page margins crop a little)
   world.raise = 0;
+  fitSlip();
   placeBook(false);
+}
+
+/**
+ * The slip's size in ems for the widest and the longest page of verse, every stanza showing, measured
+ * once the fonts are in. A verse line is never broken: the slip is made wide enough for the longest one.
+ */
+let slipEm: { w: number; h: number } | null = null;
+function measureSlip() {
+  const probe = document.createElement('div');
+  probe.className = 'slip';
+  probe.style.cssText = 'left:0;top:0;width:max-content;font-size:100px;visibility:hidden;transition:none';
+  const text = document.createElement('div');
+  text.className = 'slip-text';
+  probe.appendChild(text);
+  cards.appendChild(probe);
+  let w = 0, h = 0;
+  for (const sp of story) {
+    const c = new VerseCard(sp, () => true);
+    text.appendChild(c.el);
+    c.el.querySelectorAll<HTMLElement>('.stanza').forEach((b) => { b.style.display = 'block'; });
+    const r = probe.getBoundingClientRect();
+    w = Math.max(w, r.width / 100);
+    h = Math.max(h, r.height / 100);
+    c.remove();
+  }
+  probe.remove();
+  return { w, h };
+}
+/**
+ * Desktop: the verse is set as large as the slip's column allows (at most 35% of the width, so the book
+ * keeps the larger share, and short enough to clear the page stars), between 16 and 23 px.
+ * Phones keep their own flowing slip.
+ */
+function fitSlip() {
+  if (single()) { slip.style.fontSize = ''; slip.style.width = ''; return; }
+  slipEm ??= measureSlip();
+  const top = slip.getBoundingClientRect().top;
+  const floor = $('stars').getBoundingClientRect().top || innerHeight - 70;
+  const fs = Math.max(16, Math.min(23, (innerWidth * 0.35) / slipEm.w, (floor - top - 18) / slipEm.h));
+  slip.style.fontSize = `${fs.toFixed(2)}px`;
+  slip.style.width = `${Math.ceil(slipEm.w * fs + 2)}px`;
 }
 /**
  * Desktop: the slip has the left column, so the open book moves right and fits the rest of the width.
@@ -139,11 +181,11 @@ function retire(a: Active | null) {
   a.life.dispose();
   a.card.remove();
 }
-function arrive(a: Active, step: number, entrances = true) {
+function arrive(a: Active, step: number, entrances = true, slipFrom?: number) {
   active = a;
   if (root.classList.contains('finale')) { root.classList.remove('finale'); placeBook(true); }
   a.card.show();
-  a.card.setStep(step, true);
+  a.card.setStep(step, true, slipFrom);
   a.life.land(step, entrances);
   if (step === 0) scheduleMoments(a, a.i, 0);
   announce();
@@ -164,6 +206,15 @@ async function openOnto(i: number, step: number, edge: 'front' | 'back') {
   arrive(a, step);
 }
 
+/**
+ * While a page turns, the verse just read stays on the slip; it gives way as the new page lands.
+ * Returns what to call on landing: it gives the slip's height so the new verse can grow from it.
+ */
+function holdVerse(A: Active, duration: number) {
+  const call = gsap.delayedCall(Math.max(0, (reduced() ? 0 : duration) - 0.3), () => void A.card.hide());
+  return () => { call.kill(); return slip.offsetHeight; };
+}
+
 async function openFirst() {
   void world.prepare(1);
   await openOnto(0, 0, 'front');
@@ -177,14 +228,15 @@ async function changeSpread(dir: 1 | -1) {
   clearCues();
   await unfocus();
   A.life.leave();
-  void A.card.hide();
+  const landed = holdVerse(A, TURN);
   state = { kind: 'spread', i: to, step: dir === 1 ? 0 : story[to].steps.length - 1 };
   hud();
   sound.rustle();
   await tweenWorld({ pos: to }, TURN);
+  const h0 = landed();
   retire(A);
   world.prepare(to + 1).catch(() => {});
-  arrive(B, state.step);
+  arrive(B, state.step, true, h0);
 }
 
 async function shut(edge: 'front' | 'back') {
@@ -454,7 +506,6 @@ canvas.addEventListener('pointermove', (e) => {
       gsap.killTweensOf(world.focus);
       world.focus.k = 0;
       active.life.leave();
-      void active.card.hide();
       world.prepare(state.i - 1).then(() => world.display(), () => {});
       world.prepare(state.i + 1).then(() => world.display(), () => {});
       if (narrating) audio.pause();
@@ -503,9 +554,12 @@ async function settle(target: number) {
   state = { kind: 'spread', i: target, step: target > from ? 0 : story[target].steps.length - 1 };
   hud();
   sound.rustle();
-  await tweenWorld({ pos: target }, 0.35 + remaining * 1.6);
+  const t = 0.35 + remaining * 1.6;
+  const landed = holdVerse(A, t);
+  await tweenWorld({ pos: target }, t);
+  const h0 = landed();
   retire(A);
-  arrive(B, state.step, false);
+  arrive(B, state.step, false, h0);
 }
 
 // the stars: jump straight to any page (the paper flips through the pages between)
@@ -525,14 +579,16 @@ async function jumpTo(k: number) {
   for (let j = Math.min(from, k); j <= Math.max(from, k); j++) await world.prepare(j);
   await unfocus();
   A.life.leave();
-  void A.card.hide();
   const B = await activate(k);
   state = { kind: 'spread', i: k, step: 0 };
   hud();
   sound.rustle();
-  await tweenWorld({ pos: k }, Math.min(3.4, 1.0 + 0.6 * Math.abs(k - from)));
+  const t = Math.min(3.4, 1.0 + 0.6 * Math.abs(k - from));
+  const landed = holdVerse(A, t);
+  await tweenWorld({ pos: k }, t);
+  const h0 = landed();
   retire(A);
-  arrive(B, 0);
+  arrive(B, 0, true, h0);
 }
 stars.forEach((s, k) => s.addEventListener('click', (e) => { e.stopPropagation(); enqueue(() => jumpTo(k)); }));
 
@@ -632,9 +688,12 @@ async function boot() {
     document.fonts.load('24px "IM Fell English"'),
     document.fonts.load('italic 24px "IM Fell English"'),
     document.fonts.load('italic 600 24px "Cormorant Garamond"'),
+    document.fonts.load('500 24px "Cormorant Garamond"'),
   ]).catch(() => undefined);
   strip.style.transform = 'scaleX(.25)';
   await fonts;
+  slipEm = null; // measured again with the book's own faces
+  layout();
   await world.paintCovers();
   strip.style.transform = 'scaleX(.5)';
   await world.prepare(0);

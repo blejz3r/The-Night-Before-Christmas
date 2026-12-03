@@ -98,10 +98,11 @@ export class VerseCard {
     return Array.from({ length: j + 1 }, (_, k) => k);
   }
 
-  setStep(j: number, instant = false) {
+  /** `from`: the slip's height before this verse arrived (the last page's verse, already taken away) */
+  setStep(j: number, instant = false, from?: number) {
     const vis = new Set(this.visibleFor(j));
     const slip = this.el.closest<HTMLElement>('.slip');
-    const h0 = slip?.offsetHeight ?? 0;
+    const h0 = from ?? slip?.offsetHeight ?? 0;
     // the stanzas leaving the slip go at once, so the new lines are written in the same place every time
     this.blocks.forEach((b, k) => {
       if (!vis.has(k) && this.shown.has(k)) {

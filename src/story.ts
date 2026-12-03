@@ -181,10 +181,10 @@ export const story: Spread[] = [
       P(3, 'snowman', 2.6, 0.55, 1.9, { idle: 'sway' }),
     ],
     steps: [
-      { actions: ['nudge:snowman'], lines: ['When out on the lawn there arose such a clatter,', 'I sprang from my bed to see what was the matter.'] },
+      { near: true, actions: ['nudge:snowman'], lines: ['When out on the lawn there arose such a clatter,', 'I sprang from my bed to see what was the matter.'] },
       { focus: 'father', lines: ['Away to the window I flew like a flash,', 'Tore open the shutters and threw up the sash.'], actions: ['father-lean@Tore'] },
       // the camera rises to the moon, then backs out to the whole snowy lawn for "objects below"
-      { actions: ['look:moon', 'nudge:moon'], lines: ['The moon on the breast of the new-fallen snow', 'Gave a lustre of midday to objects below,'] },
+      { near: true, actions: ['look:moon', 'nudge:moon'], lines: ['The moon on the breast of the new-fallen snow', 'Gave a lustre of midday to objects below,'] },
     ],
   },
   {
@@ -216,7 +216,7 @@ export const story: Spread[] = [
       P(4, 'holly-r', 1.35, 2.8, 0.9, { src: S(4, 'gifts'), crop: CUT.hollyR }),
     ],
     steps: [
-      { actions: ['nudge:village-l', 'nudge:village-r'], lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
+      { near: true, actions: ['nudge:village-l', 'nudge:village-r'], lines: ['When what to my wondering eyes should appear,', 'But a miniature sleigh, and eight tiny rein-deer,'] },
       { focus: 'sleigh', actions: ['nudge:sleigh', 'appear:gifts@St.'], lines: ['With a little old driver, so lively and quick,', 'I knew in a moment it must be St. Nick.'] },
       { focus: 'village-l+village-r', actions: ['dash:sleigh@whistled,'], lines: ['More rapid than eagles his coursers they came,', 'And he whistled, and shouted, and called them by name;'] },
     ],
@@ -253,7 +253,7 @@ export const story: Spread[] = [
       P(5, 'fir-r', 3.1, 2.65, 1.4, { src: S(3, 'trees'), crop: CUT.pineTall }),
     ],
     steps: [
-      { lines: ['“Now, Dasher! now, Dancer! now, Prancer and Vixen!', 'On, Comet! on, Cupid! on, Donder and Blitzen!'],
+      { near: true, lines: ['“Now, Dasher! now, Dancer! now, Prancer and Vixen!', 'On, Comet! on, Cupid! on, Donder and Blitzen!'],
         // the team's name tags go up, then each one is called out as its name is read
         actions: ['reindeer-tags', 'tag:0@Dasher!', 'tag:1@Dancer!', 'tag:2@Prancer', 'tag:3@Vixen!',
           'tag:4@Comet!', 'tag:5@Cupid!', 'tag:6@Donder', 'tag:7@Blitzen!'] },
@@ -291,7 +291,7 @@ export const story: Spread[] = [
       P(6, 'gifts', 2.9, 1.55, 0.95),
     ],
     steps: [
-      { actions: ['drop:santa@bound.'], lines: ['As I drew in my head, and was turning around,', 'Down the chimney St. Nicholas came with a bound.'] },
+      { near: true, actions: ['drop:santa@bound.'], lines: ['As I drew in my head, and was turning around,', 'Down the chimney St. Nicholas came with a bound.'] },
       { focus: 'santa', actions: ['soot:santa@soot;'], lines: ['He was dressed all in fur, from his head to his foot,', 'And his clothes were all tarnished with ashes and soot;'] },
       { focus: 'fireplace', actions: ['nudge:gifts'], lines: ['A bundle of toys he had flung on his back,', 'And he looked like a peddler just opening his pack.'] },
     ],

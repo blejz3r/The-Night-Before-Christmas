@@ -332,6 +332,8 @@ export const story: Spread[] = [
       P(8, 'town-r', 0.86, -2.25, 2.6, { src: S(4, 'village'), crop: [0.65, 0.98], despeck: 'main' }),
       P(8, 'sleigh', -3.0, -1.0, 1.6, { y: 2.05, stick: true, idle: 'bob' }),
       P(8, 'fir', -5.05, 0.9, 2.1, { src: S(4, 'tree-left'), idle: 'sway' }),
+      // the house the story began in, small at the front with its lights still on
+      P(8, 'cottage', -2.35, 1.0, 1.45, { src: S(3, 'house'), label: 'the house where it all began' }),
       P(8, 'tree', 3.4, 0.9, 1.6, { idle: 'sway' }),
       P(8, 'border-bottom', -3.1, 2.6, 0.62),
     ],

@@ -4,6 +4,7 @@ import '@fontsource/cormorant-garamond/500.css';
 import '@fontsource/cormorant-garamond/600-italic.css';
 import './style.css';
 import gsap from 'gsap';
+import * as THREE from 'three';
 import { Sound } from './audio';
 import { Backdrop } from './backdrop';
 import { tearSlip, VerseCard } from './card';
@@ -111,10 +112,12 @@ function fitSlip() {
  * Desktop: the slip has the left column, so the open book moves right and fits the rest of the width.
  * At the finale the slip steps aside and the book glides back to the middle of the table.
  */
+let bookTo = { fit: 1, shiftX: 0 };
 function placeBook(animate: boolean) {
   const centred = single() || root.classList.contains('finale');
   const space = centred ? 0 : slip.getBoundingClientRect().right + Math.max(20, innerWidth * 0.015);
   const to = { fit: single() ? 0.8 : (1.1 * innerWidth) / Math.max(320, innerWidth - space), shiftX: space / 2 };
+  bookTo = to;
   gsap.killTweensOf(world, 'fit,shiftX');
   if (animate && !reduced()) gsap.to(world, { ...to, duration: 1.6, ease: 'power2.inOut', onUpdate: () => world.request() });
   else { Object.assign(world, to); world.request(); }
@@ -161,6 +164,41 @@ function tweenWorld(vars: { pos?: number; closed?: number; roll?: number }, dura
 const stepOffsets: number[] = [];
 story.reduce((n, sp) => { stepOffsets.push(n); return n + sp.steps.length; }, 0);
 
+/**
+ * Keep a zoomed-in subject inside the free part of the canvas (right of the reading slip on desktop, above
+ * the stars), with a margin of 4% of the canvas. If the planned focus would cut its box, the aim slides
+ * toward the box's own middle and/or the zoom eases back, as little as needed: the subject stays the same.
+ * `to` is where the book is headed (placeBook), so a glide that moves the book is framed where it lands.
+ */
+type Focus = { x: number; y: number; z: number; k: number };
+function framed(want: Focus, box: THREE.Box3 | null, to: { fit: number; shiftX: number } = bookTo): Focus {
+  if (!box || world.closed > 0.01) return want;
+  const pts: THREE.Vector3[] = [];
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) pts.push(new THREE.Vector3(x, y, z));
+  const r = $('world').getBoundingClientRect();
+  const m = 0.04 * Math.min(r.width, r.height);
+  const desk = !single() && !root.classList.contains('finale');
+  const left = desk ? slip.getBoundingClientRect().right - r.left + m : m;
+  const bottom = (single() ? r.height : ($('stars').getBoundingClientRect().top || r.bottom) - r.top) - m;
+  const fits = (f: Focus) => {
+    const b = world.frameOf(pts, f, to.fit, to.shiftX);
+    return b.x0 >= left && b.x1 <= b.vw - m && b.y0 >= m && b.y1 <= bottom;
+  };
+  if (fits(want)) return want;
+  const c = box.getCenter(new THREE.Vector3());
+  let best: Focus | null = null;
+  for (const t of [0, 0.5, 1]) {
+    const aim = { x: want.x + (c.x - want.x) * t, y: want.y, z: want.z + (c.z - want.z) * t };
+    if (fits({ ...aim, k: want.k })) return { ...aim, k: want.k };
+    // the closest zoom that still frames it, by halving
+    let lo = 0, hi = want.k;
+    if (!fits({ ...aim, k: lo })) continue;
+    for (let n = 0; n < 9; n++) { const mid = (lo + hi) / 2; if (fits({ ...aim, k: mid })) lo = mid; else hi = mid; }
+    if (!best || lo > best.k + 0.02) best = { ...aim, k: lo };
+  }
+  return best ?? { ...want, k: 0 };
+}
+
 /** lean the camera in on what this step is about (or back out to the whole spread) */
 function focusStep() {
   if (state.kind !== 'spread' || !active) { gsap.to(world.focus, { k: 0, duration: 0.6, ease: 'power2.inOut' }); return; }
@@ -171,7 +209,8 @@ function focusStep() {
   if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.5, ease: 'power3.inOut' }); return; }
   // a marked point ('santa.face') is looked at where it is; a pop-up's middle is kept to a comfortable height
   const top = id?.includes('.') ? 2.6 : 1.9;
-  gsap.to(world.focus, { x: at.x, y: Math.max(0.85, Math.min(at.y, top)), z: at.z, k: st.zoom ?? 1, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
+  const f = framed({ x: at.x, y: Math.max(0.85, Math.min(at.y, top)), z: at.z, k: st.zoom ?? 1 }, active.life.focusBox(id!));
+  gsap.to(world.focus, { ...f, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
 }
 function unfocus(): Promise<void> {
   gsap.killTweensOf(world.focus);
@@ -527,9 +566,17 @@ addEventListener('book:finale', (e) => {
   placeBook(true);
   // the camera settles on the last page, where the closing words are written
   gsap.killTweensOf(world.focus);
-  if (on) gsap.to(world.focus, { x: 3.05, y: 0.75, z: 0.35, k: 0.62, duration: reduced() ? 0 : 2.4, delay: reduced() ? 0 : 0.8, ease: 'power3.inOut' });
+  // (framing the closing words and every pop-up standing on the last page, so nothing is cut at the edge)
+  if (on) gsap.to(world.focus, { ...framed({ x: 3.05, y: 0.75, z: 0.35, k: 0.62 }, finaleBox()), duration: reduced() ? 0 : 2.4, delay: reduced() ? 0 : 0.8, ease: 'power3.inOut' });
   else focusStep();
 });
+
+/** the last page at the finale: the cards still standing on it (the sleigh has flown) */
+function finaleBox() {
+  if (!active) return null;
+  const ids = [...active.life.set.pieces.values()].filter((p) => !p.pop.on && p.acts.every((a) => a.visible)).map((p) => p.pop.id);
+  return ids.length ? active.life.focusBox(ids.join('+')) : null;
+}
 
 // a name called out (the reindeer): the camera glides to it, and after the last one settles back
 addEventListener('book:look', (e) => {
@@ -537,7 +584,9 @@ addEventListener('book:look', (e) => {
   const d = (e as CustomEvent).detail as { x: number; y: number; z: number; last: boolean; hold?: number; k?: number; top?: number; glide?: number };
   gsap.killTweensOf(world.focus);
   const glide = d.glide ?? 0.65;
-  gsap.to(world.focus, { x: d.x, y: Math.min(d.y, d.top ?? 2.4), z: d.z, k: d.k ?? 0.92, duration: glide, ease: 'power2.inOut' });
+  // (the glide keeps what it looks at in frame too: a region around the point, like a marked point's)
+  const around = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(d.x, d.y, d.z), new THREE.Vector3(1.0, 1.0, 0.3));
+  gsap.to(world.focus, { ...framed({ x: d.x, y: Math.min(d.y, d.top ?? 2.4), z: d.z, k: d.k ?? 0.92 }, around), duration: glide, ease: 'power2.inOut' });
   if (d.last) {
     const at = { i: state.i, step: state.step };
     gsap.delayedCall(d.hold ? glide + d.hold : 1.5, () => { if (state.kind === 'spread' && state.i === at.i && state.step === at.step) focusStep(); });

@@ -604,6 +604,40 @@ export class SpreadLife {
     return n ? v.divideScalar(n) : null;
   }
 
+  /**
+   * world-space box around what a focus id looks at: the pop-up's painted card (with anything riding on it),
+   * or for a marked point ('santa.face') a small region around that point. For keeping it in frame.
+   */
+  focusBox(id: string) {
+    const box = new THREE.Box3(), part = new THREE.Box3();
+    for (const key of id.split('+')) {
+      const [pid, mark] = key.split('.');
+      const p = this.set.pieces.get(pid);
+      if (!p) continue;
+      const m = mark ? p.pop.marks?.[mark]?.[0] : undefined;
+      if (m) {
+        const at = pointOn(p, m[0], m[1], 0).applyMatrix4(p.idles[0].matrixWorld);
+        part.setFromCenterAndSize(at, new THREE.Vector3(1.3, 1.3, 0.3));
+      } else {
+        part.makeEmpty();
+        // the cards themselves: not the name tags, which hang free above the team, nor effects or dowels
+        const tags = new Set<THREE.Object3D>(this.set.tags);
+        const walk = (o: THREE.Object3D) => {
+          if (!o.visible || tags.has(o) || o.userData.fx) return;
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh && mesh.geometry instanceof THREE.PlaneGeometry) {
+            mesh.geometry.computeBoundingBox();
+            part.union(mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld));
+          }
+          o.children.forEach(walk);
+        };
+        p.idles.forEach(walk);
+      }
+      box.union(part);
+    }
+    return box.isEmpty() ? null : box;
+  }
+
   /** a few little paper stars bursting from a point */
   private sparkAt(at: THREE.Vector3, n: number) {
     if (this.reduced()) return;

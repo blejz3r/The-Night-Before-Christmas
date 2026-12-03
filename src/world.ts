@@ -1024,12 +1024,36 @@ export class World {
     this.roller.rotation.z = Math.PI * ease;
     this.roller.position.set(0, 3.2 * Math.sin(Math.PI * ease) ** 1.2, 0);
     this.root.position.x = 0;
+    this.placeCamera();
+    this.renderer.render(this.scene, this.camera);
+  }
 
+  /**
+   * Where a set of world points would land on the canvas (its pixels: x0, y0, x1, y1) if the camera were
+   * placed for this focus, fit and shift, without the drift. For keeping a zoomed subject inside the frame.
+   */
+  frameOf(pts: THREE.Vector3[], focus: { x: number; y: number; z: number; k: number }, fit = this.fit, shiftX = this.shiftX) {
+    this.placeCamera(focus, fit, shiftX, false);
+    this.camera.updateMatrixWorld();
+    const vw = this.canvas.clientWidth || window.innerWidth, vh = this.canvas.clientHeight || window.innerHeight;
+    const v = new THREE.Vector3();
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) {
+      v.copy(p).project(this.camera);
+      const x = ((v.x + 1) / 2) * vw, y = ((1 - v.y) / 2) * vh;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    this.dirty = true; // the next frame puts the camera back where it belongs
+    return { x0, y0, x1, y1, vw, vh };
+  }
+
+  private placeCamera(focus = this.focus, fit = this.fit, shiftX = this.shiftX, drift = this.drift) {
+    const r = this.roll, ease = r * r * (3 - 2 * r);
     const closedShift = this.closed * (this.edge === 'front' ? 1 : -1) * BOARD_CENTER;
     const targetX = this.roll > 0 ? -BOARD_CENTER * (1 - 2 * ease) : closedShift;
     const aspect = this.camera.aspect;
     // fit the spread (and its tall pop-ups) in view
-    const halfW = (6.35 - this.closed * 2.6) * (this.closed > 0.5 ? 1 : this.fit);
+    const halfW = (6.35 - this.closed * 2.6) * (this.closed > 0.5 ? 1 : fit);
     const vfov = (this.camera.fov * Math.PI) / 180;
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
     const distW = halfW / Math.tan(hfov / 2);
@@ -1040,17 +1064,17 @@ export class World {
     const baseY = (aspect < 1 ? 0.9 : 1.25) * (1 - this.closed);
     // each verse step moves the camera in close on what it is about (a wide shot opens every spread)
     // (a zoom past 1 only comes closer: it never aims past the point it looks at)
-    const k = this.focus.k * (1 - this.closed), kAim = Math.min(1, k);
-    const cx = targetX + (this.focus.x - targetX) * kAim;
-    const cy = baseY + (this.focus.y - baseY) * kAim;
-    const cz = 0.2 + (this.focus.z - 0.2) * kAim;
+    const k = focus.k * (1 - this.closed), kAim = Math.min(1, k);
+    const cx = targetX + (focus.x - targetX) * kAim;
+    const cy = baseY + (focus.y - baseY) * kAim;
+    const cz = 0.2 + (focus.z - 0.2) * kAim;
     const d = dist * (1 - 0.46 * k);
     // a slow drift while a spread is open, so the scene never sits dead still (a gentle Ken Burns)
     const open = 1 - this.closed;
     const yawDrift = open * (0.035 + 0.025 * k) * Math.sin(this.clock * 0.21);
     const angle2 = angle + open * 0.018 * Math.sin(this.clock * 0.17 + 1.3);
-    const yaw = this.yaw + (this.drift ? yawDrift : 0);
-    const pitchA = this.drift ? angle2 : angle;
+    const yaw = this.yaw + (drift ? yawDrift : 0);
+    const pitchA = drift ? angle2 : angle;
     this.camera.position.set(
       cx + Math.sin(yaw) * Math.cos(pitchA) * d,
       cy + Math.sin(pitchA) * d,
@@ -1059,9 +1083,8 @@ export class World {
     this.camera.lookAt(cx, cy, cz);
     const vw = this.canvas.clientWidth || window.innerWidth, vh = this.canvas.clientHeight || window.innerHeight;
     const oy = this.raise * (1 - this.closed) * vh;
-    const ox = -this.shiftX * (1 - this.closed);
+    const ox = -shiftX * (1 - this.closed);
     if (oy > 0.5 || ox < -0.5) this.camera.setViewOffset(vw, vh, ox, oy, vw, vh);
     else if (this.camera.view?.enabled) this.camera.clearViewOffset();
-    this.renderer.render(this.scene, this.camera);
   }
 }

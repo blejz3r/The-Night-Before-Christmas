@@ -84,6 +84,8 @@ export interface Step {
   focus?: string;
   /** how far the camera leans in on the focus, 0..1 (default 1: all the way); past 1 it comes closer still */
   zoom?: number;
+  /** a pop-up that should not end up under the reading slip while the camera is on `focus` (desktop) */
+  clear?: string;
   /**
    * moments fired when the step is revealed: named ones (see life.ts) or generic
    * 'nudge:<id>' (a paper hop and a twinkle), 'jiggle:<id>', 'soot:<id>', 'dash:<id>'.
@@ -327,7 +329,7 @@ export const story: Spread[] = [
       } }),
     ],
     steps: [
-      { focus: 'santa.face', zoom: 1.3,
+      { focus: 'santa.face', zoom: 1.3, clear: 'father',
         // the poem looks at him feature by feature, and each one answers as it is named
         actions: ['face:eyes@twinkled!', 'face:dimples@dimples', 'face:cheeks@roses', 'face:nose@cherry!',
           'face:mouth@bow', 'face:beard@snow', 'face:pipe@pipe', 'face:smoke@smoke'],

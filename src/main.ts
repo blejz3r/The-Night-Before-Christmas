@@ -201,6 +201,31 @@ function framed(want: Focus, box: THREE.Box3 | null, to: { fit: number; shiftX: 
   return best ?? { ...want, k: 0 };
 }
 
+/**
+ * Desktop: a close-up can slide something else up under the reading slip (the narrator peeking over his
+ * chair). Aim a little higher, which brings the scene down, until `keep` is out from under the paper
+ * with the subject still in frame. The zoom stays; where raising is not enough (a very short screen,
+ * where the paper fills the height) the close-up is left as it was.
+ */
+function clearOfSlip(want: Focus, keep: THREE.Box3 | null, subject: THREE.Box3 | null): Focus {
+  if (!keep || !subject || single() || world.closed > 0.01) return want;
+  const corners = (box: THREE.Box3) => [box.min.x, box.max.x].flatMap((x) => [box.min.y, box.max.y].flatMap((y) => [box.min.z, box.max.z].map((z) => new THREE.Vector3(x, y, z))));
+  const kept = corners(keep), looked = corners(subject);
+  const r = $('world').getBoundingClientRect(), s = slip.getBoundingClientRect();
+  const m = 0.02 * Math.min(r.width, r.height);
+  // the slip's height once this verse is on it (the paper itself may still be lengthening)
+  const right = s.right - r.left + m, under = s.top + slipText.offsetHeight - r.top + m;
+  const bottom = ($('stars').getBoundingClientRect().top || r.bottom) - r.top - m;
+  for (let up = 0; up <= 1.6; up += 0.05) {
+    const f = { ...want, y: want.y + up };
+    const a = world.frameOf(kept, f, bookTo.fit, bookTo.shiftX);
+    if (a.x0 < right && a.y0 < under) continue;
+    const b = world.frameOf(looked, f, bookTo.fit, bookTo.shiftX);
+    if (b.x0 >= right && b.x1 <= b.vw - m && b.y1 <= bottom) return f;
+  }
+  return want;
+}
+
 /** lean the camera in on what this step is about (or back out to the whole spread) */
 function focusStep() {
   if (state.kind !== 'spread' || !active) { gsap.to(world.focus, { k: 0, duration: 0.6, ease: 'power2.inOut' }); return; }
@@ -211,7 +236,9 @@ function focusStep() {
   if (!at) { gsap.to(world.focus, { k: 0, duration: reduced() ? 0 : 1.5, ease: 'power3.inOut' }); return; }
   // a marked point ('santa.face') is looked at where it is; a pop-up's middle is kept to a comfortable height
   const top = id?.includes('.') ? 2.6 : 1.9;
-  const f = framed({ x: at.x, y: Math.max(0.85, Math.min(at.y, top)), z: at.z, k: st.zoom ?? 1 }, active.life.focusBox(id!));
+  const subject = active.life.focusBox(id!);
+  let f = framed({ x: at.x, y: Math.max(0.85, Math.min(at.y, top)), z: at.z, k: st.zoom ?? 1 }, subject);
+  if (st.clear) f = clearOfSlip(f, active.life.focusBox(st.clear), subject);
   gsap.to(world.focus, { ...f, duration: reduced() ? 0 : 1.7, ease: 'power3.inOut' });
 }
 function unfocus(): Promise<void> {

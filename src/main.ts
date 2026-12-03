@@ -116,8 +116,19 @@ const READ_EARLY = 0.15;
 const COVER = 2.5;
 const easeInOut = (t: number) => 0.5 - 0.5 * Math.cos(Math.PI * t); // gentle at both ends, like a hand turning paper
 
+const rmFade = $('rm-fade');
 function tweenWorld(vars: { pos?: number; closed?: number; roll?: number }, duration: number): Promise<void> {
-  if (reduced()) duration = 0;
+  // reduced motion: no turning paper, but no hard cut either; the room dims, the book changes, it comes back
+  if (reduced()) {
+    if (duration <= 0) { gsap.set(world, vars); world.display(); return Promise.resolve(); }
+    return new Promise((res) => {
+      gsap.killTweensOf(rmFade);
+      gsap.timeline({ onComplete: () => res() })
+        .to(rmFade, { opacity: 1, duration: 0.2, ease: 'power1.in' })
+        .add(() => { gsap.set(world, vars); world.display(); })
+        .to(rmFade, { opacity: 0, duration: 0.25, ease: 'power1.out' }, '+=0.03');
+    });
+  }
   return new Promise((res) => {
     gsap.to(world, {
       ...vars, duration, ease: easeInOut,
@@ -157,10 +168,12 @@ let active: Active | null = null;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const stars = Array.from(document.querySelectorAll<HTMLElement>('#stars button'));
+stars.forEach((s, k) => s.setAttribute('aria-label', `Page ${k + 1}: ${story[k].title}`));
 function hud() {
   const i = state.kind === 'spread' ? state.i : state.kind === 'end' ? story.length : -1;
   stars.forEach((s, k) => { s.classList.toggle('on', k === i); s.classList.toggle('done', k < i); s.setAttribute('aria-current', k === i ? 'page' : 'false'); });
   root.dataset.state = state.kind;
+  $('again').closest('.endui')!.toggleAttribute('inert', state.kind !== 'end');
   if (state.kind !== 'spread' && root.classList.contains('finale')) { root.classList.remove('finale'); placeBook(false); }
 }
 function announce() {
@@ -278,7 +291,11 @@ async function closeBook() {
   state = { kind: 'end' };
   hud();
   announce();
-  ($('again') as HTMLButtonElement).focus({ preventScroll: true });
+  // focus moves here by itself, so show where it went even to a reader who has not pressed a key yet
+  const again = $('again') as HTMLButtonElement;
+  again.classList.add('ring');
+  again.addEventListener('blur', () => again.classList.remove('ring'), { once: true });
+  again.focus({ preventScroll: true });
 }
 
 async function toCover() {
@@ -517,14 +534,15 @@ audio.addEventListener('ended', () => { if (narrating && state.kind === 'spread'
 
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const onButton = (e.target as HTMLElement)?.closest?.('button');
+  const onButton = (e.target as HTMLElement)?.closest?.('button, a, input, select, textarea');
   switch (e.key) {
     case 'ArrowRight': case 'PageDown': next(); e.preventDefault(); break;
     case ' ': case 'Enter': if (onButton) return; next(); e.preventDefault(); break;
     case 'ArrowLeft': case 'PageUp': prev(); e.preventDefault(); break;
     case 'Home': home(); e.preventDefault(); break;
-    case 'm': case 'M': toggleSound(); break;
-    case 'r': case 'R': setNarrating(!narrating); break;
+    // the letter shortcuts stay quiet while a control has focus, so typing or dictating there never fires them
+    case 'm': case 'M': if (!onButton) toggleSound(); break;
+    case 'r': case 'R': if (!onButton) setNarrating(!narrating); break;
   }
 });
 // ---------------------------------------------------------------- turning pages by hand

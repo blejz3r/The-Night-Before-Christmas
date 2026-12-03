@@ -118,13 +118,18 @@ html.has-room .table { background: #120b06; }
 .dropcap i { font-style: normal; font-size: .42em; vertical-align: .95em; margin-right: .04em; }
 /* words follow the narrator: upcoming words wait in lighter ink, the spoken word is marked like a highlighter pen */
 .w { border-radius: .22em; transition: background-color .18s, color .25s, box-shadow .18s; }
-.verse.following .w { color: rgba(59, 42, 31, .45); }
+/* 0.75 keeps the waiting words lighter than the read ones and still 5.4:1 on the paper (WCAG AA) */
+.verse.following .w { color: rgba(59, 42, 31, .75); }
 .verse.following .w.read { color: var(--ink); }
 .verse.following .w.reading {
   color: #3a1d10;
   background-color: rgba(255, 205, 96, .7);
   box-shadow: 0 0 0 .1em rgba(255, 205, 96, .7);
 }
+/* every control shows where the keyboard is: a gold ring clear of the button's own edge */
+button:focus-visible, a:focus-visible, .again.ring { outline: 2px solid #f3cf72; outline-offset: 3px; }
+/* reduced motion: spreads change behind a short fade instead of a cut */
+.rm-fade { position: fixed; inset: 0; z-index: 5; pointer-events: none; opacity: 0; background: #1f2e25; }
 .stanza.finale .ln:last-child { color: #a4202c; font-style: italic; }
 
 .again {
@@ -133,7 +138,7 @@ html.has-room .table { background: #120b06; }
   padding: .5em 1.7em; text-shadow: 0 1px 0 rgba(58, 8, 0, .7); backdrop-filter: blur(4px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, .35); transition: background .25s, transform .25s;
 }
-.again:hover, .again:focus-visible { background: rgba(120, 30, 40, .7); transform: translateY(-1px); outline: none; }
+.again:hover, .again:focus-visible { background: rgba(120, 30, 40, .7); transform: translateY(-1px); }
 
 /* -------------------------------------------------------------- HUD */
 .hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
@@ -146,7 +151,7 @@ html.has-room .table { background: #120b06; }
   color: #f1dcab; backdrop-filter: blur(4px);
   transition: background .2s, border-color .2s;
 }
-.icon-btn:hover, .icon-btn:focus-visible { background: rgba(60, 30, 12, .75); border-color: rgba(255, 228, 170, .5); outline: none; }
+.icon-btn:hover, .icon-btn:focus-visible { background: rgba(60, 30, 12, .75); border-color: rgba(255, 228, 170, .5); }
 .icon-btn svg { width: 20px; height: 20px; fill: currentColor; stroke: currentColor; }
 .pill-btn {
   height: 40px; padding: 0 16px 0 12px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px;
@@ -154,7 +159,7 @@ html.has-room .table { background: #120b06; }
   font-family: var(--display); font-style: italic; font-weight: 600; font-size: 17px; letter-spacing: .03em;
   backdrop-filter: blur(4px); transition: background .2s, border-color .2s;
 }
-.pill-btn:hover, .pill-btn:focus-visible { background: rgba(60, 30, 12, .8); border-color: rgba(255, 228, 170, .6); outline: none; }
+.pill-btn:hover, .pill-btn:focus-visible { background: rgba(60, 30, 12, .8); border-color: rgba(255, 228, 170, .6); }
 .pill-btn svg { width: 16px; height: 16px; fill: currentColor; }
 .pill-btn .pause { display: none; }
 .pill-btn[aria-pressed='true'] .pause { display: block; }
@@ -192,7 +197,7 @@ html.has-room .table { background: #120b06; }
 }
 [data-state='cover'] .stars, [data-state='end'] .stars { opacity: .75; }
 .stars button { pointer-events: auto; padding: 6px; display: grid; place-items: center; border-radius: 50%; transition: background .2s; }
-.stars button:hover, .stars button:focus-visible { background: rgba(255, 230, 170, .12); outline: none; }
+.stars button:hover, .stars button:focus-visible { background: rgba(255, 230, 170, .12); }
 .stars button:hover i { opacity: .9; transform: scale(1.15); }
 .stars i {
   width: clamp(14px, 1.6vw, 20px); aspect-ratio: 1;

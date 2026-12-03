@@ -996,6 +996,17 @@ export class SpreadLife {
       });
       return;
     }
+    if (kind === 'settle') {
+      // "settled our brains for a long winter's nap": the card lies back slowly, like heads into pillows
+      const p = this.set.pieces.get(id);
+      if (!p) return;
+      for (const a of p.acts) gsap.killTweensOf(a.rotation);
+      const to = undo ? 0 : -0.55;
+      if (instant || this.reduced()) { p.acts.forEach((a) => { a.rotation.x = to; }); return; }
+      for (const a of p.acts) gsap.to(a.rotation, { x: to, duration: undo ? 0.5 : 1.8, ease: 'power2.inOut' });
+      if (!undo) gsap.delayedCall(1.2, () => this.sound.fwip());
+      return;
+    }
     if (kind === 'appear') {
       // a pop-up joins the scene on its word: it springs up off the page with a twinkle
       const p = this.set.pieces.get(id);

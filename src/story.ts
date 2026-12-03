@@ -61,7 +61,7 @@ export type Moment =
 export type FaceBeat =
   | 'eyes' | 'dimples' | 'cheeks' | 'nose' | 'mouth' | 'beard' | 'pipe' | 'smoke' | 'glow' | 'jelly' | 'plump' | 'elf';
 /** moments done to one pop-up, named after the colon ('nudge:sleigh') */
-export type PieceMoment = 'nudge' | 'jiggle' | 'soot' | 'dash' | 'appear' | 'drop' | 'giggle' | 'look';
+export type PieceMoment = 'nudge' | 'jiggle' | 'soot' | 'dash' | 'appear' | 'drop' | 'giggle' | 'look' | 'settle';
 export type Action = Moment | `${PieceMoment}:${string}` | `face:${FaceBeat}` | `tag:${number}`;
 /** an action, optionally held until a word is read: 'santa-rise@up', 'giggle:father@laughed#2' */
 export type Cue = Action | `${Action}@${string}`;
@@ -132,10 +132,12 @@ export const story: Spread[] = [
       P(2, 'children', 1.75, -0.85, 0.95, { on: 'bed', y: 1.05 }),
       P(2, 'bubbles', 1.85, -0.85, 1.25, { on: 'bed', y: 2.15, enter: 'pop', idle: 'bob' }),
       P(2, 'tree', 4.85, -0.3, 3.2, { idle: 'sway' }),
+      // mamma in her 'kerchief and father in his cap, tucked up on the front of the left page
+      P(2, 'parents', -2.7, 0.75, 1.65),
     ],
     steps: [
       { focus: 'bed', lines: ['The children were nestled all snug in their beds,', 'While visions of sugar-plums danced in their heads;'] },
-      { focus: 'window', actions: ['nudge:bubbles'], lines: ['And mamma in her ’kerchief, and I in my cap,', 'Had just settled our brains for a long winter’s nap,'] },
+      { focus: 'parents', actions: ['nudge:bubbles', 'appear:parents@mamma', 'settle:parents@settled'], lines: ['And mamma in her ’kerchief, and I in my cap,', 'Had just settled our brains for a long winter’s nap,'] },
     ],
   },
   {
@@ -385,7 +387,7 @@ export const REINDEER = ['Dasher', 'Dancer', 'Prancer', 'Vixen', 'Comet', 'Cupid
 export const LABELS: Record<string, string> = {
   fireplace: 'the fireplace', tree: 'the Christmas tree', 'tree-left': 'a fir tree', 'tree-right': 'a fir tree',
   armchair: 'the armchair', mouse: 'not even a mouse', window: 'the window', bed: 'snug in their beds',
-  children: 'the children', bubbles: 'visions of sugar-plums', house: 'the house',
+  children: 'the children', parents: 'mamma in her ’kerchief, and I in my cap', bubbles: 'visions of sugar-plums', house: 'the house',
   snowman: 'the snowman', moon: 'the moon', 'trees-l': 'snowy pines', 'trees-r': 'snowy pines',
   village: 'the sleeping village', sleigh: 'a miniature sleigh', reindeer: 'eight tiny reindeer',
   'village-l': 'the sleeping village', 'village-r': 'the sleeping village', 'town-l': 'the sleeping village',

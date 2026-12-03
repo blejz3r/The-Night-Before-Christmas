@@ -1156,7 +1156,7 @@ export class SpreadLife {
         break;
       }
       case 'sleigh-lift': {
-        // "away they all flew like the down of a thistle": the sleigh rises off its dowel and hangs in
+        // "away they all flew like the down of a thistle": the sleigh rises on its dowel and hangs in
         // the air, shedding a drift of thistle-down
         const p = this.p('sleigh');
         for (const a of p.acts) gsap.killTweensOf(a.position);
@@ -1174,6 +1174,8 @@ export class SpreadLife {
           this.fade(p, 1, 0.4);
           break;
         }
+        // the sleigh lets go of its dowel as it leaves: the dowel goes with it at once rather than trail behind
+        if (p.stickMat) { p.stickMat.transparent = true; p.stickMat.depthWrite = false; done(gsap.to(p.stickMat, { opacity: 0, duration: instant ? 0 : 0.35, ease: 'power1.in' })); }
         for (const a of p.acts) {
           done(gsap.to(a.position, { x: 5.2, y: 1.9, duration: 2.3, ease: 'power2.in' }));
           done(gsap.to(a.scale, { x: 0.3, y: 0.3, z: 0.3, duration: 2.3, ease: 'power2.in' }));

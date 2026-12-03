@@ -232,6 +232,8 @@ export interface Piece {
   acts: THREE.Object3D[];
   idles: THREE.Object3D[];
   mats: THREE.MeshLambertMaterial[];
+  /** its paper dowel's material, when it stands on one */
+  stickMat?: THREE.MeshLambertMaterial;
   /** a point riding on the piece, for trails */
   marker: THREE.Object3D;
   /** the die-cut margin around the picture, as fractions of the card's width and height */
@@ -263,6 +265,8 @@ export class SceneSet {
   /** the picture side of every card, for finding what the pointer is over */
   readonly fronts: THREE.Mesh[] = [];
   tags: THREE.Mesh[] = [];
+  /** the paper dowels, and the card motion each one follows */
+  readonly sticks: { mesh: THREE.Mesh; act: THREE.Object3D; idle: THREE.Object3D; x: number; z: number; top: number; below: number }[] = [];
   light?: THREE.PointLight;
   closure = 1;
 
@@ -304,29 +308,58 @@ export class SceneSet {
         return [mf, mb] as const;
       };
 
-      // the dowel meets the picture itself, not the clear margin under it: find the column near the middle
-      // where the painted card reaches lowest, and run the dowel up into it (hidden behind the card)
-      const stickMesh = (cardCx: number) => {
+      // the dowel meets the picture itself, not the clear margin under it: it runs up into a solid part of
+      // the card (the sleigh's body, not a thin rein or a reindeer's leg), hidden behind the paper
+      const stickMesh = (cardCx: number, act: THREE.Object3D, idle: THREE.Object3D) => {
         const ctx = sil.getContext('2d', { willReadFrequently: true })!;
-        const data = ctx.getImageData(0, 0, sil.width, sil.height).data;
-        const gapAt = (col: number) => {
-          for (let row = sil.height - 1; row >= 0; row--) if (data[(row * sil.width + col) * 4] > 128) return sil.height - 1 - row;
-          return sil.height;
+        const SW = sil.width, SH = sil.height;
+        const data = ctx.getImageData(0, 0, SW, SH).data;
+        const on = (col: number, row: number) => data[(row * SW + col) * 4] > 128;
+        // per column: how far its lowest painted pixel sits above the card's foot, and how tall the solid
+        // run of paper is from there up
+        const cols = Array.from({ length: SW }, (_, col) => {
+          let low = -1;
+          for (let row = SH - 1; row >= 0; row--) if (on(col, row)) { low = row; break; }
+          if (low < 0) return { gap: SH, run: 0 };
+          let run = 0;
+          for (let row = low; row >= 0 && on(col, row); row--) run++;
+          return { gap: SH - 1 - low, run };
+        });
+        // a place is solid when the columns either side of it reach as low and run as tall
+        const reach = Math.max(2, Math.round(SW * 0.025));
+        const solid = (col: number) => {
+          const c = cols[col];
+          if (c.run < SH * 0.18) return false;
+          for (let k = -reach; k <= reach; k++) {
+            const n = cols[Math.max(0, Math.min(SW - 1, col + k))];
+            if (n.run < SH * 0.12 || Math.abs(n.gap - c.gap) > SH * 0.05) return false;
+          }
+          return true;
         };
-        let best = { col: Math.round(sil.width / 2), gap: Infinity };
-        for (let u = 0.32; u <= 0.68; u += 0.01) {
-          const col = Math.round(u * (sil.width - 1));
-          const g = gapAt(col) - Math.abs(u - 0.5) * sil.height * 0.08; // prefer the middle when it is close
-          if (g < best.gap) best = { col, gap: g };
+        let best = { col: Math.round(SW / 2), score: Infinity };
+        for (const [lo, hi, strict] of [[0.08, 0.92, true], [0.32, 0.68, false]] as const) {
+          for (let u = lo; u <= hi; u += 0.01) {
+            const col = Math.round(u * (SW - 1));
+            if (strict && !solid(col)) continue;
+            const score = cols[col].gap + Math.abs(u - 0.5) * SH * 0.06; // prefer the middle when it is close
+            if (score < best.score) best = { col, score };
+          }
+          if (best.score < Infinity) break;
         }
-        const gap = (gapAt(best.col) / sil.height) * h;
-        const top = lift + gap + 0.14, below = 0.09; // into the picture, and down into the page block
+        const c = cols[best.col];
+        const gap = (c.gap / SH) * h;
+        // into the picture (well inside the solid run, so it stays hidden), and down into the page block
+        const into = Math.min(0.35, Math.max(0.14, (c.run / SH) * h * 0.5));
+        const top = lift + gap + into, below = 0.09;
         const sm = new THREE.MeshLambertMaterial({ color: '#c9a571' });
         piece.mats.push(sm);
+        piece.stickMat = sm;
         const s = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, top + below, 6), sm);
-        const fx = best.col / (sil.width - 1);
-        s.position.set(cardCx - w / 2 + (pop.mirror ? 1 - fx : fx) * w, (top - below) / 2, -0.03);
+        const fx = best.col / (SW - 1);
+        const x = cardCx - w / 2 + (pop.mirror ? 1 - fx : fx) * w;
+        s.position.set(x, (top - below) / 2, -0.03);
         s.castShadow = true;
+        this.sticks.push({ mesh: s, act, idle, x, z: -0.03, top, below });
         return s;
       };
 
@@ -365,9 +398,9 @@ export class SceneSet {
           const [mf, mb] = makeMesh(u0, u1, pw);
           mf.position.y = lift; mb.position.y = lift;
           idle.add(mf, mb);
-          // the dowel is planted in the page (on the hinge, so it folds with the card) and not carried by the
-          // card's own motion: a sleigh that lifts off or flies away leaves its dowel standing
-          if (pop.stick && lift > 0 && pop.x >= s.a && pop.x <= s.b) hinge.add(stickMesh(x0 - cx + w / 2));
+          // the dowel is planted in the page on the hinge, so it folds with the card; followSticks() keeps its
+          // top in the card as the card bobs, flies in, dashes or lifts
+          if (pop.stick && lift > 0 && pop.x >= s.a && pop.x <= s.b) hinge.add(stickMesh(x0 - cx + w / 2, act, idle));
           this.sides[String(s.side) as '1' | '-1'].add(hinge);
           const near = s.side === 1 ? 0.03 : -W + 0.03, far = s.side === 1 ? W - 0.03 : -0.03;
           const fit = Math.min(1, (far - near) / pw);
@@ -407,6 +440,22 @@ export class SceneSet {
     if (this.spread.fx?.includes('nameTags')) this.buildTags();
     this.planFolds();
     this.setClosure(1);
+  }
+
+  /**
+   * Keep each dowel joined to its card: its foot stays in the page while its top follows the point of the card
+   * it was planted in, through the card's own motion (act, then idle, as the card itself is placed).
+   */
+  followSticks() {
+    for (const st of this.sticks) {
+      const a = st.act, i = st.idle;
+      const x = a.position.x + a.scale.x * (i.position.x + st.x);
+      const top = a.position.y + a.scale.y * (i.position.y + st.top);
+      const z = a.position.z + a.scale.z * (i.position.z + st.z);
+      const len = Math.max(0.02, top + st.below);
+      st.mesh.position.set(x, (top - st.below) / 2, z);
+      st.mesh.scale.y = len / (st.top + st.below);
+    }
   }
 
   /**
@@ -1058,6 +1107,7 @@ export class World {
     this.roller.position.set(0, 3.2 * Math.sin(Math.PI * ease) ** 1.2, 0);
     this.root.position.x = 0;
     this.placeCamera();
+    for (const set of this.sets.values()) if (set.sticks.length) set.followSticks();
     this.renderer.render(this.scene, this.camera);
   }
 

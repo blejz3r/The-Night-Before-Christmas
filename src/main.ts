@@ -776,7 +776,7 @@ async function skipTo(i: number, step: number) {
 }
 if (import.meta.env.DEV) {
   (window as unknown as { __book: unknown }).__book = {
-    next, prev, home, skipTo, gsap, audio, world, room, life: () => active?.life,
+    next, prev, home, skipTo, gsap, audio, sound, world, room, life: () => active?.life,
     setReduced: (v: boolean) => { reducedFlag = v; },
     get state() { return state; },
   };

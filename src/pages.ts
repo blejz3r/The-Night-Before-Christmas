@@ -657,7 +657,8 @@ export function paintBackCover(): HTMLCanvasElement {
     'Narration: Tasleem Khan for LibriVox (public domain).',
     'Pop-up book engine adapted from “Illustrated History of',
     'Salsa Dance” by Takeshi Young / Salsa Vida (CC BY 4.0).',
+    'Sound effects: Kenney and BigSoundBank (CC0).',
   ];
-  lines.forEach((l, i) => c.fillText(l, cx, 800 + i * 30));
+  lines.forEach((l, i) => c.fillText(l, cx, 786 + i * 28));
   return canvas;
 }

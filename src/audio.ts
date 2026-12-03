@@ -1,7 +1,20 @@
+import page1 from './sounds/page1.ogg?inline';
+import page2 from './sounds/page2.ogg?inline';
+import page3 from './sounds/page3.ogg?inline';
+import fireClip from './sounds/fire.m4a?inline';
+import bellsClip from './sounds/bells.m4a?inline';
+
 /**
- * Optional sound, synthesised with WebAudio so there are no audio files to
- * license or download. Off by default; the reader switches it on.
+ * Optional sound. The page turns, the fire and the sleigh bells are short CC0 recordings
+ * (credited in the README) carried inside the bundle; any that fails to load or decode falls back to
+ * a sound synthesised with WebAudio. Off by default; the reader switches it on.
  */
+
+/** where the single shake sits in bells.m4a: after the 3.6 s ride and a 0.2 s gap */
+const SHAKE_AT = 3.8, SHAKE_LEN = 0.78, RIDE_LEN = 3.6;
+
+interface Clips { pages: AudioBuffer[]; fire?: AudioBuffer; bells?: AudioBuffer }
+
 export class Sound {
   enabled = false;
   private ac: AudioContext | null = null;
@@ -10,6 +23,9 @@ export class Sound {
   private fire: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private crackleTimer = 0;
   private room: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private clips: Clips = { pages: [] };
+  private loading: Promise<void> | null = null;
+  private lastPage = -1;
 
   private ensure() {
     if (this.ac) return this.ac;
@@ -26,12 +42,54 @@ export class Sound {
     return this.ac;
   }
 
+  /** decode the recordings once; any that fails just leaves its synthesised stand-in in place */
+  private load(ac: AudioContext) {
+    if (this.loading) return this.loading;
+    const decode = async (url: string) => {
+      try {
+        // the clips are inlined as base64 data URLs: unpack them by hand rather than fetch(), which a
+        // sandboxed page's content policy may refuse
+        const bin = atob(url.slice(url.indexOf(',') + 1));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return await new Promise<AudioBuffer>((ok, no) => ac.decodeAudioData(bytes.buffer, ok, no));
+      } catch { return undefined; }
+    };
+    this.loading = (async () => {
+      const [a, b, c, fire, bells] = await Promise.all([page1, page2, page3, fireClip, bellsClip].map(decode));
+      const pages = [a, b, c].filter((x): x is AudioBuffer => !!x);
+      // the three flips were recorded about 10 dB apart: bring each to the same peak
+      for (const p of pages) {
+        let pk = 0;
+        for (let ch = 0; ch < p.numberOfChannels; ch++) for (const v of p.getChannelData(ch)) pk = Math.max(pk, Math.abs(v));
+        if (pk > 0) for (let ch = 0; ch < p.numberOfChannels; ch++) { const d = p.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] /= pk; }
+      }
+      this.clips = { pages, fire, bells };
+    })();
+    return this.loading;
+  }
+
+  /** play a stretch of a recording through its own gain, fading out over its last `fade` seconds */
+  private play(buf: AudioBuffer, o: { vol: number; at?: number; dur?: number; fade?: number; rate?: number }) {
+    const ac = this.ac, m = this.master;
+    if (!ac || !m) return;
+    const t = ac.currentTime, at = o.at ?? 0, dur = o.dur ?? buf.duration - at, rate = o.rate ?? 1;
+    const real = dur / rate;
+    const src = ac.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate;
+    const g = ac.createGain(); g.gain.setValueAtTime(o.vol, t);
+    if (o.fade) { g.gain.setValueAtTime(o.vol, t + Math.max(0, real - o.fade)); g.gain.linearRampToValueAtTime(0.0001, t + real); }
+    src.connect(g).connect(m);
+    src.start(t, at, dur); src.stop(t + real + 0.05);
+  }
+
   async setEnabled(on: boolean) {
     this.enabled = on;
     if (on) {
       const ac = this.ensure();
       if (!ac) return;
       if (ac.state === 'suspended') await ac.resume();
+      await this.load(ac);
+      if (!this.enabled) return;
       this.startFire();
       this.fwip();
     } else {
@@ -77,10 +135,27 @@ export class Sound {
     this.room = { src, gain };
   }
 
-  /** low hiss bed + random pops */
+  /** the fire: the recorded loop if it decoded, else a low hiss bed + random pops */
   private startFire() {
     const ac = this.ac, m = this.master;
     if (!ac || !m || !this.noise || this.fire) return;
+    const rec = this.clips.fire;
+    if (rec) {
+      const src = ac.createBufferSource();
+      src.buffer = rec; src.loop = true;
+      // the encoder pads the clip with a little silence: loop only the sound itself, so it never gaps
+      const d = rec.getChannelData(0);
+      let a = 0, b = d.length - 1;
+      while (a < b && Math.abs(d[a]) < 1e-4) a++;
+      while (b > a && Math.abs(d[b]) < 1e-4) b--;
+      src.loopStart = a / rec.sampleRate; src.loopEnd = (b + 1) / rec.sampleRate;
+      const gain = ac.createGain(); gain.gain.value = 0;
+      gain.gain.linearRampToValueAtTime(0.5, ac.currentTime + 1.5);
+      src.connect(gain).connect(m);
+      src.start(0, src.loopStart);
+      this.fire = { src, gain };
+      return;
+    }
     const src = ac.createBufferSource();
     src.buffer = this.noise; src.loop = true;
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520;
@@ -127,13 +202,29 @@ export class Sound {
   private crackle() { this.burst({ type: 'highpass', f0: 1800 + Math.random() * 2500, dur: 0.03 + Math.random() * 0.05, vol: 0.05 + Math.random() * 0.07, attack: 0.002 }); }
   /** paper pop-up */
   fwip() { this.burst({ type: 'bandpass', f0: 900, f1: 3600, q: 0.8, dur: 0.16, vol: 0.12 }); }
-  /** page turn */
-  rustle() { this.burst({ type: 'bandpass', f0: 2600, f1: 1400, q: 0.5, dur: 0.55, vol: 0.12, attack: 0.08 }); }
+  /** page turn: one of the recorded flips, never the same one twice running, slightly retuned each time */
+  rustle() {
+    const p = this.clips.pages;
+    if (this.enabled && p.length) {
+      let i = Math.floor(Math.random() * p.length);
+      if (p.length > 1 && i === this.lastPage) i = (i + 1) % p.length;
+      this.lastPage = i;
+      this.play(p[i], { vol: 0.25, rate: 0.92 + Math.random() * 0.14 });
+      return;
+    }
+    this.burst({ type: 'bandpass', f0: 2600, f1: 1400, q: 0.5, dur: 0.55, vol: 0.12, attack: 0.08 }); }
   thump() { this.burst({ type: 'lowpass', f0: 260, f1: 70, q: 1, dur: 0.22, vol: 0.28, attack: 0.004 }); }
 
+  /** sleigh bells, longer for a bigger n: one shake for a small jingle, the ride for more */
   bells(n = 7) {
     const ac = this.ac, m = this.master;
     if (!this.enabled || !ac || !m) return;
+    const rec = this.clips.bells;
+    if (rec) {
+      if (n <= 2) this.play(rec, { vol: 0.2 + 0.06 * n, at: SHAKE_AT, dur: SHAKE_LEN });
+      else this.play(rec, { vol: 0.36, dur: Math.min(RIDE_LEN, 0.6 + 0.32 * n), fade: 0.45 });
+      return;
+    }
     for (let i = 0; i < n; i++) {
       const t = ac.currentTime + i * (0.09 + Math.random() * 0.07);
       const base = 2300 + Math.random() * 900;

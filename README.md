@@ -106,3 +106,6 @@ back cover.
 Poem: Clement Clarke Moore, 1823 (public domain). Illustrations: original, created with Magnific.
 Narration: Tasleem Khan for LibriVox (public domain), archive.org/details/visitfrom_saint_nicholas_0912_librivox.
 Fonts: IM Fell English and Cormorant Garamond (SIL Open Font License) via Fontsource. Animation: GSAP.
+Sound effects (all CC0, public domain), trimmed and re-encoded for the book: page turns from Kenney’s RPG Audio
+(kenney.nl/assets/rpg-audio); fire from “Fireplace #2” and sleigh bells from “Bells of Santa Claus #1”, both by
+Joseph Sardin, BigSoundBank (bigsoundbank.com). The pop-up, thump and room tone are synthesised with WebAudio.

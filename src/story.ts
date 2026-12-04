@@ -55,6 +55,11 @@ export interface Pop {
    * a pop-up that would otherwise stand up beside its own double on the page being left
    */
   holdTurn?: number;
+  /**
+   * lie down first on its page and stand up last (cards otherwise fold back row first): for a card in
+   * front of a tall one that has no room behind it and so falls forward, over it
+   */
+  foldFirst?: boolean;
   enter?: Enter;
   idle?: Idle;
   /**
@@ -153,7 +158,9 @@ export const story: Spread[] = [
       P(2, 'bubbles', 1.85, -0.85, 1.25, { on: 'bed', y: 2.15, enter: 'pop', idle: 'bob' }),
       P(2, 'tree', 4.85, -0.3, 3.2, { idle: 'sway' }),
       // mamma in her 'kerchief and father in his cap, tucked up on the front of the left page
-      P(2, 'parents', -2.7, 0.75, 1.65),
+      // (the window behind them has no room to lie back, so it falls forward over them: they lie down
+      // first and sit up last, which also keeps them down until page 1's fireplace has gone under the leaf)
+      P(2, 'parents', -2.7, 0.75, 1.65, { foldFirst: true }),
     ],
     steps: [
       { focus: 'bed', lines: ['The children were nestled all snug in their beds,', 'While visions of sugar-plums danced in their heads;'] },

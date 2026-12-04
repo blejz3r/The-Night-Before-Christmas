@@ -152,10 +152,10 @@ async function dieCutAsync(src: string, shape: Shape) {
 }
 
 /**
- * The back of a card, as the back of printed card stock: cream board with the picture on the front
- * showing through faintly (mirrored, as ink seen from behind is, which the shared UVs give for free),
- * softened by sampling a smaller mip of the front's own texture, and a fine paper grain. Without it a
- * card lying face down on the page reads as a cream hole cut out of the picture. No new texture.
+ * The back of a card, as the back of coloured card stock: cream board tinted with the overall colour
+ * of the picture on the front (the front texture's smallest mip), a darker cut edge and a fine paper
+ * grain. Without the tint a card lying face down on the page reads as a cream hole cut out of the
+ * picture; with the picture itself showing through it reads as a ghost. No new texture.
  */
 function printedBack(m: THREE.MeshLambertMaterial, front: THREE.Texture) {
   m.onBeforeCompile = (sh) => {
@@ -174,10 +174,10 @@ float backGrain(vec2 p) {
 }`)
       .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
 {
-  // the front's picture, blurred (a smaller mip) and pressed faintly into the board from behind
-  // (strong enough to carry the picture's colours: a fainter print still read as a cream hole on dark floors)
-  vec3 ink = texture2D(inkMap, vAlphaMapUv, 1.6).rgb;
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ink * 1.15, 0.46);
+  // the board takes the picture's overall colour (its last mip: one texel, the average), never the
+  // picture itself: a print showing through read as a ghost of the card under a turning leaf
+  vec3 ink = texture2D(inkMap, vec2(0.5), 16.0).rgb;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ink * 1.3, 0.35);
   // the cut edge: the board darkens toward its outline, as a lifted card's edge falls into shadow
   vec2 e = vec2(0.012, 0.012 * 1.4);
   float inside = min(min(texture2D(alphaMap, vAlphaMapUv + vec2(e.x, 0.0)).g, texture2D(alphaMap, vAlphaMapUv - vec2(e.x, 0.0)).g),
@@ -220,6 +220,8 @@ interface Part {
   span: [number, number];
   /** see Pop.holdTurn */
   hold: number;
+  /** see Pop.foldFirst */
+  first: boolean;
 }
 
 export interface Piece {
@@ -412,6 +414,7 @@ export class SceneSet {
             w: pw, rMin: Math.max(0.12, Math.abs(cx) - pw / 2), angle: 0, riders: [],
             span: [Math.min(s.a, pin - (pw * fit) / 2), Math.max(s.b, pin + (pw * fit) / 2)],
             hold: pop.holdTurn ?? 0,
+            first: !!pop.foldFirst,
           };
           const geo = lastGeo as THREE.BufferGeometry | null;
           if (geo) {
@@ -463,7 +466,8 @@ export class SceneSet {
    * - A card's height includes anything riding on it (the children on the bed, Santa in the chimney).
    * - It folds back, face up, if there is room behind it; otherwise forward, face down (after salsa).
    * - On each page the cards fold strictly back to front: the back row lies down first and the front
-   *   row last, on top of it, so they never pass through one another. Opening runs the same order backwards.
+   *   row last, on top of it, so they never pass through one another (a foldFirst card goes before them
+   *   all). Opening runs the same order backwards.
    * - setClosure() also keeps every card inside its half of the gap between the two leaves.
    */
   private planFolds() {
@@ -475,7 +479,9 @@ export class SceneSet {
       for (const p of host.parts) p.height = Math.max(p.height, top);
     }
     for (const side of [-1, 1] as const) {
-      const list = this.parts.filter((p) => p.side === side).sort((a, b) => a.z0 - b.z0 || Math.abs(b.x0) - Math.abs(a.x0));
+      // (a card marked foldFirst goes ahead of the back row: lowest in the stack, first down, last up)
+      const list = this.parts.filter((p) => p.side === side)
+        .sort((a, b) => Number(b.first) - Number(a.first) || a.z0 - b.z0 || Math.abs(b.x0) - Math.abs(a.x0));
       const n = list.length;
       let stack = 0.004;
       list.forEach((p, k) => {
@@ -602,7 +608,10 @@ export class SceneSet {
       p.angle = a;
       const t = a / (Math.PI / 2);
       const down = Math.sin(a);
-      p.hinge.rotation.x = p.forward * a;
+      // a card leaning on its own (the parents "settled" back into their pillows) keeps that lean while it
+      // stands, but must lose it as it lies down: the act's tilt adds to the fold, so flat it would sit at an
+      // angle and go through the leaf. Undo it in step with the fold, so the card ends exactly flat.
+      p.hinge.rotation.x = p.forward * a - p.act.rotation.x * down;
       p.hinge.scale.y = 1 + (p.reach - 1) * down;
       p.hinge.scale.x = 1 + (p.fit - 1) * down;
       p.hinge.position.x = p.x0 + (p.pin - p.x0) * down;

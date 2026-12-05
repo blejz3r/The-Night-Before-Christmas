@@ -456,6 +456,9 @@ export class SceneSet {
       const top = a.position.y + a.scale.y * (i.position.y + st.top);
       const z = a.position.z + a.scale.z * (i.position.z + st.z);
       const len = Math.max(0.02, top + st.below);
+      // the dowel is planted in the page, not the card: a card that has gone (the sleigh flown away) takes
+      // its dowel with it, or the dowel would stand on alone and be left out on the table as the book shuts
+      st.mesh.visible = a.visible;
       st.mesh.position.set(x, (top - st.below) / 2, z);
       st.mesh.scale.y = len / (st.top + st.below);
     }
